@@ -1,0 +1,13 @@
+# Local runtime, models and app data (portable layout, never committed)
+/runtime/
+/models/
+/data/
+/.cache/
+
+# Build outputs
+/build/
+/dist/
+/.mygo/
+
+# Claude Code local settings
+/.claude/settings.local.json

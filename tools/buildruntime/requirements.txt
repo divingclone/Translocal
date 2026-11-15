@@ -1,0 +1,5 @@
+# Pins on top of the vLLM wheel's own requirements (see main.go for the
+# wheel, which already pins torch, triton-windows and the CUDA libraries).
+# After changing anything, rebuild the runtime and re-run the model tests
+# on a real GPU.
+torch==2.11.0+cu130
