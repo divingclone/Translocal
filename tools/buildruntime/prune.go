@@ -2,6 +2,7 @@ package main
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -21,7 +22,9 @@ var optionalPackages = []string{"torchaudio", "torchcodec", "pynvvideocodec", "c
 	// cuDNN's Python frontend (FlashInfer's cuDNN attention) and xformers
 	// (unused by vLLM on Windows). torchvision and CUDA Python stay: vLLM's
 	// Qwen3.5 module and the humming kernels import them when loaded.
-	"cudnn", "nvidia_cudnn_frontend", "xformers"}
+	"cudnn", "nvidia_cudnn_frontend", "xformers",
+	// The runtime never installs packages; uv installs them at build time.
+	"pip"}
 
 // stubbedLibraries are CUDA libraries torch_cuda.dll links to but text
 // inference never calls; build replaces each with a stub DLL (stubdll.go)
@@ -30,7 +33,7 @@ var optionalPackages = []string{"torchaudio", "torchcodec", "pynvvideocodec", "c
 var stubbedLibraries = []string{"torch/lib/cufft64_12.dll", "torch/lib/cusparse64_12.dll", "torch/lib/cusolver64_12.dll"}
 
 // testedPackages ship their own test suites inside the package.
-var testedPackages = []string{"numpy", "sympy", "networkx", "mpmath", "PIL", "pip", "setuptools", "psutil", "zmq", "pandas", "scipy"}
+var testedPackages = []string{"numpy", "sympy", "networkx", "mpmath", "PIL", "setuptools", "psutil", "zmq", "pandas", "scipy"}
 
 // pythonExtras are parts of the standard library for GUIs and bundled pip,
 // and ffmpeg, which a video package puts next to them.
@@ -73,6 +76,18 @@ var compilerTrees = []string{"nvidia/cu13/bin", "nvidia/cu13/nvvm",
 	"flashinfer/data/csrc", "flashinfer/data/cutlass", "flashinfer/data/cccl",
 	"flashinfer/data/include", "flashinfer/data/spdlog"}
 
+// buildTrees are torch's C++ headers and CMake files, for compiling
+// extensions and Inductor's C++ code. That needs Visual Studio, which users
+// do not have; Triton kernels use Triton's own headers and TinyCC, and the
+// humming kernels NVRTC compiles use nvidia/cu13/include, which stays.
+// Together they were a fifth of the runtime's files.
+var buildTrees = []string{"torch/include", "torch/share"}
+
+// installRecords are .dist-info files only installers read. METADATA,
+// entry_points.txt and licences stay, and so does RECORD: cuda.pathfinder
+// finds the CUDA DLLs through it.
+var installRecords = []string{"INSTALLER", "REQUESTED", "WHEEL", "direct_url.json"}
+
 // exclude reports whether a runtime-relative path (slash-separated) is
 // pruned, and why.
 func exclude(rel string) (reason string, drop bool) {
@@ -108,6 +123,14 @@ func exclude(rel string) (reason string, drop bool) {
 		if rest == p || strings.HasPrefix(rest, p+"/") {
 			return "kernel-compilers", true
 		}
+	}
+	for _, p := range buildTrees {
+		if rest == p || strings.HasPrefix(rest, p+"/") {
+			return "build-files", true
+		}
+	}
+	if info, name, ok := strings.Cut(rest, "/"); ok && strings.HasSuffix(info, ".dist-info") && slices.Contains(installRecords, name) {
+		return "install-records", true
 	}
 	for _, p := range unusedTrees {
 		if rest == p || strings.HasPrefix(rest, p+"/") {

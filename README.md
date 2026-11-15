@@ -88,7 +88,7 @@ go run .                                              # 运行程序
 
 - 打上经过审查的源码修正（`sourceFixes`），每条必须恰好匹配一次，换 wheel 版本时构建会失败并要求重新审查；
 - 安装 `python/translocal_vllm` 插件；
-- 裁掉推理用不到的文件（`prune.go`），并用 PE 导入表检查确保没有剩余库依赖被裁掉的 DLL。`torch_cuda.dll` 链接了 cuFFT、cuSPARSE、cuSOLVER，但文本推理从不调用它们：这三个库（共 535 MiB）换成占位 DLL（`stubdll.go`），只导出 torch 用到的函数名，调用时返回错误码。FlashAttention 2（362 MiB）也不打包，两个模型都用 Triton attention。运行环境从 4.8 GiB 裁到 2.15 GiB，ZIP 约 1.14 GiB，实测吞吐不变；
+- 裁掉推理用不到的文件（`prune.go`），并用 PE 导入表检查确保没有剩余库依赖被裁掉的 DLL。`torch_cuda.dll` 链接了 cuFFT、cuSPARSE、cuSOLVER，但文本推理从不调用它们：这三个库（共 535 MiB）换成占位 DLL（`stubdll.go`），只导出 torch 用到的函数名，调用时返回错误码。FlashAttention 2（362 MiB）也不打包，两个模型都用 Triton attention。torch 的 C++ 头文件和 CMake 文件只在编译扩展时用到（需要 Visual Studio），连同 pip 和只有安装器才读的 dist-info 记录一起裁掉，文件数从 4.36 万降到 3.32 万，解压、移动、删除都快一些；RECORD 保留，`cuda.pathfinder` 靠它找 CUDA DLL，`nvidia/cu13/include` 也保留，humming 内核运行时用 NVRTC 编译要用。运行环境从 4.8 GiB 裁到 2.11 GiB，ZIP 约 1.12 GiB，实测吞吐不变；
 - 检查 vLLM 全部源码能编译，确认 CUDA 可用；
 - 预编译服务启动时导入的 Python 模块（`precompile.py`），按源码哈希校验，不受解压工具对时间戳精度的处理影响；不预编译时首次启动要多花一分钟以上。这一步同时是导入检查：任何入口模块导入失败（比如裁掉了它要的包）都会让构建失败。
 

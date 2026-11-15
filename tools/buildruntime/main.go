@@ -305,7 +305,6 @@ func installPlugin(root string) error {
 	files := map[string]string{
 		"METADATA":         "Metadata-Version: 2.1\nName: translocal-vllm\nVersion: 1.0\n",
 		"entry_points.txt": "[vllm.general_plugins]\ntranslocal = translocal_vllm:register\n",
-		"INSTALLER":        "translocal\n",
 	}
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(info, name), []byte(text), 0o644); err != nil {

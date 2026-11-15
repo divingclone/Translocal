@@ -30,7 +30,10 @@ const readme = `Translocal %s
 在本机 NVIDIA 显卡上运行翻译模型，提供翻译窗口和 OpenAI 兼容 API。
 
 使用方法
-1. 把整个文件夹解压到路径较短的位置，例如 D:\Translocal（不要只复制 Translocal.exe）。
+1. 把整个文件夹直接解压到最终位置，路径要短，例如 D:\Translocal（不要只复制 Translocal.exe）。
+   运行环境有几万个小文件：用 7-Zip 或 Bandizip 解压比 Windows 自带的快得多；
+   解压后在同一个盘里剪切或重命名文件夹是瞬间完成的，换盘则要逐个复制，
+   这时用 robocopy D:\Translocal E:\Translocal /E /MT:32 比资源管理器快。
 2. 运行 Translocal.exe，在“模型”页下载一个模型。
 3. 在“服务”页启动服务。首次启动需要编译，可能要几分钟；之后会快很多。
 4. 在“翻译”页翻译文本，或让其他程序调用 http://127.0.0.1:18080/v1（模型名 translocal）。
@@ -44,7 +47,8 @@ const readme = `Translocal %s
 - models\   下载的模型（首次下载后生成，可在设置中更改位置）
 - data\     设置、日志和编译缓存
 
-删除整个文件夹即可卸载。
+删除整个文件夹即可卸载。按 Shift+Delete 直接删除（不进回收站）会快很多，
+最快的是在命令提示符里运行 rmdir /s /q D:\Translocal。
 `
 
 func main() {
