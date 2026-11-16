@@ -73,6 +73,12 @@ func (g *GUI) serviceSettings(c *ui.Context, s config.Settings) {
 				g.changeSettings(func(s *config.Settings) { s.AutoStart = auto })
 			}
 		}).Description("打开 Translocal 时自动启动翻译服务。")
+		save := s.SaveLogs
+		ui.Field(c, "保存服务日志", func() {
+			if ui.Switch(c, &save).Changed() {
+				g.changeSettings(func(s *config.Settings) { s.SaveLogs = save })
+			}
+		}).Description(`把服务输出写入数据文件夹的 logs\vllm.log，排查问题时使用。关闭时不写入日志文件，最近的输出只能在“翻译服务”页查看。下次启动服务时生效。`)
 		if g.login != nil {
 			on := g.login.on
 			ui.Field(c, "开机启动", func() {

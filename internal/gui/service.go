@@ -239,7 +239,7 @@ func (g *GUI) logsCard(c *ui.Context) {
 					mygo.Clipboard.WriteText(logs)
 					c.Toast("已复制日志")
 				}
-				if ui.Button(c, "打开日志文件夹").Clicked() {
+				if g.app.Settings().SaveLogs && ui.Button(c, "打开日志文件夹").Clicked() {
 					mygo.Shell.OpenPath(filepath.Dir(g.app.ServiceLogFile()))
 				}
 			})

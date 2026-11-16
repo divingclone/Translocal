@@ -462,6 +462,7 @@ func (a *App) start(p engine.Plan) error {
 	l := a.limits[limitKey(p)]
 	a.mu.Unlock()
 	p = l.apply(p)
+	a.engine.SaveLogs(a.Settings().SaveLogs)
 	return a.engine.Start(p, p.Launch(a.runtime, a.Paths.Cache))
 }
 

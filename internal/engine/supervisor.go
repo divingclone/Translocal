@@ -62,6 +62,7 @@ type Supervisor struct {
 	done   chan struct{} // closed once the server has exited and been cleaned up
 	logs   logBuffer
 	retry  RetryFunc
+	save   bool // also write output to LogFile
 }
 
 // RetryFunc decides whether a failed start is retried with another plan,
@@ -94,8 +95,16 @@ func (s *Supervisor) Status() Status {
 // Logs returns recent server output, oldest first.
 func (s *Supervisor) Logs() []string { return s.logs.snapshot() }
 
-// LogFile is where the current server's full output is written.
+// LogFile is where a server's full output is written when logs are saved.
 func (s *Supervisor) LogFile() string { return filepath.Join(s.logDir, "vllm.log") }
+
+// SaveLogs sets whether later starts also write their output to LogFile.
+// Either way the recent lines are kept in memory (Logs).
+func (s *Supervisor) SaveLogs(on bool) {
+	s.mu.Lock()
+	s.save = on
+	s.mu.Unlock()
+}
 
 // Start launches the server described by p and l and returns once the
 // process runs; readiness is reported through Status.
@@ -182,7 +191,15 @@ func (s *Supervisor) Stop() {
 	}
 }
 
+// openLog returns the file for a new server's output, or nil when logs are
+// not saved; closing a nil *os.File is a harmless no-op.
 func (s *Supervisor) openLog() (*os.File, error) {
+	s.mu.Lock()
+	save := s.save
+	s.mu.Unlock()
+	if !save {
+		return nil, nil
+	}
 	if err := os.MkdirAll(s.logDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -202,7 +219,9 @@ func (s *Supervisor) readLogs(r io.ReadCloser, f *os.File, secret string, draine
 		if secret != "" {
 			line = strings.ReplaceAll(line, secret, "***")
 		}
-		f.WriteString(line + "\n")
+		if f != nil {
+			f.WriteString(line + "\n")
+		}
 		s.logs.add(line)
 		if engineDied.MatchString(line) {
 			s.engineDied()

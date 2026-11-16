@@ -66,6 +66,7 @@ type Settings struct {
 	LAN        bool    `json:"lan"`       // listen on all interfaces instead of 127.0.0.1
 	APIKey     string  `json:"apiKey"`    // empty = no authentication (local only)
 	AutoStart  bool    `json:"autoStart"` // start the service when the app opens
+	SaveLogs   bool    `json:"saveLogs"`  // also write service output to data/logs; off = memory only
 	ModelsDir  string  `json:"modelsDir"` // empty = <app>/models
 	Mirror     string  `json:"mirror"`    // download source: auto, huggingface, hf-mirror
 	SourceLang string  `json:"sourceLang"`

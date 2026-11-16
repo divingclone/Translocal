@@ -24,7 +24,7 @@ Translocal.exe
  └─ internal/app        以上各部分的组合，供界面调用
 runtime/                便携 Python 3.12 + vLLM（tools/buildruntime 生成）
 models/                 下载的模型
-data/                   设置、日志、编译缓存
+data/                   设置、编译缓存、日志（需在设置中开启）
 ```
 
 添加模型只需在 `internal/models/models.go` 的注册表里增加一条声明。

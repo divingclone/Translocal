@@ -347,19 +347,23 @@ func TestSupervisorLifecycle(t *testing.T) {
 	if processAlive(child) {
 		t.Error("grandchild survived Stop; the job object did not kill the tree")
 	}
-	logText, _ := os.ReadFile(filepath.Join(logs, "vllm.log"))
-	if strings.Contains(string(logText), "sk-secret") || !strings.Contains(string(logText), "key *** must") {
-		t.Errorf("API key not redacted in log file:\n%s", logText)
+	if entries, _ := os.ReadDir(logs); len(entries) != 0 {
+		t.Errorf("log files written although saving is off: %v", entries)
 	}
 	if lines := s.Logs(); !slices.Contains(lines, "INFO Loading weights took 0.10 seconds") {
 		t.Errorf("colour codes not stripped: %q", lines)
 	}
 	// The port is free again, so the service can restart at once.
+	s.SaveLogs(true)
 	if err := s.Start(p, l); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, s, "ready again", func(st Status) bool { return st.State == Ready })
 	s.Stop()
+	logText, _ := os.ReadFile(filepath.Join(logs, "vllm.log"))
+	if strings.Contains(string(logText), "sk-secret") || !strings.Contains(string(logText), "key *** must") {
+		t.Errorf("API key not redacted in log file:\n%s", logText)
+	}
 }
 
 func TestSupervisorExplainsCrash(t *testing.T) {
