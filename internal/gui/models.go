@@ -63,7 +63,10 @@ func (g *GUI) modelCard(c *ui.Context, m app.ModelState) {
 						ui.Badge(c, "当前使用").Background(t.Accent).TextColor(t.AccentText)
 					}
 				})
-				ui.Text(c, m.Model.Publisher+" · "+m.Model.Summary).TextColor(t.TextMuted)
+				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, m.Model.Publisher+" · "+m.Model.Summary).TextColor(t.TextMuted)
+					ui.Link(c, "发布介绍", m.Model.Homepage)
+				})
 				if v := m.Variant; v != nil {
 					ui.Text(c, fmt.Sprintf("下载约 %.1f GB · 至少需要 %s GB 显存 · 支持 %d 种语言",
 						v.DownloadGB, gb(v.MinVRAMGiB), len(m.Model.Family.Languages))).FontSize(12).TextColor(t.TextMuted)

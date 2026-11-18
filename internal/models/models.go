@@ -83,6 +83,7 @@ type Model struct {
 	Name       string
 	Publisher  string
 	Summary    string
+	Homepage   string // the publisher's release page, linked from the model card
 	Family     *Family
 	ContextLen int      // default maximum tokens per request (prompt + output)
 	Args       []string // `vllm serve` arguments shared by all variants
@@ -204,6 +205,7 @@ var registry = []*Model{
 		Name:       "Hy-MT2 1.8B",
 		Publisher:  "腾讯混元",
 		Summary:    "轻量快速，38 种语言互译",
+		Homepage:   "https://github.com/Tencent-Hunyuan/Hy-MT2/blob/main/README_CN.md",
 		Family:     hyMT2,
 		ContextLen: 8192,
 		// Measured on RTX 5090 with distinct requests: prefix caching +36% at
@@ -236,6 +238,7 @@ var registry = []*Model{
 		Name:       "Index-Translate 2B",
 		Publisher:  "哔哩哔哩",
 		Summary:    "支持 47 种常用语言",
+		Homepage:   "https://github.com/bilibili/Index-Translate/blob/main/README_zh.md",
 		Family:     indexTranslate,
 		ContextLen: 8192,
 		Args:       indexTranslateArgs,

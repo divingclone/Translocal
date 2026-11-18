@@ -21,7 +21,7 @@ func TestRegistryIsConsistent(t *testing.T) {
 			t.Errorf("duplicate model id %q", m.ID)
 		}
 		ids[m.ID] = true
-		if m.Family == nil || m.ContextLen <= 0 || len(m.Variants) == 0 {
+		if m.Family == nil || m.ContextLen <= 0 || len(m.Variants) == 0 || !strings.HasPrefix(m.Homepage, "https://") {
 			t.Errorf("%s: incomplete declaration", m.ID)
 		}
 		for _, code := range m.Family.Languages {
