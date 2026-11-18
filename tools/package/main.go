@@ -1,6 +1,6 @@
 // Command package builds the portable release ZIP: Translocal.exe, compiled
 // by MyGo with its icon and version, the runtime folder and a short readme.
-// Models, settings, logs and compile caches are never included.
+// An optional warm-up cache supplies portable Triton kernel binaries.
 //
 //	go run ./tools/package -runtime runtime -out dist
 package main
@@ -8,6 +8,7 @@ package main
 import (
 	"archive/zip"
 	"compress/flate"
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -23,6 +24,9 @@ import (
 
 // githubLimit is the largest file a GitHub release accepts.
 const githubLimit = 2 << 30
+
+//go:embed triton_kernels.py
+var stageKernels string
 
 const readme = `Translocal %s
 ==============
@@ -53,15 +57,16 @@ const readme = `Translocal %s
 
 func main() {
 	runtimeDir := flag.String("runtime", "runtime", "built runtime folder")
+	kernels := flag.String("triton-cache", "", "bundle CUDA kernels from a trusted release warm-up's data/cache/t")
 	out := flag.String("out", "dist", "output folder")
 	flag.Parse()
 	log.SetFlags(0)
-	if err := build(*runtimeDir, *out); err != nil {
+	if err := build(*runtimeDir, *out, *kernels); err != nil {
 		log.Fatal("package: ", err)
 	}
 }
 
-func build(runtimeDir, out string) error {
+func build(runtimeDir, out, kernels string) error {
 	var cfg struct{ Version string }
 	data, err := os.ReadFile("mygo.json")
 	if err != nil {
@@ -79,6 +84,17 @@ func build(runtimeDir, out string) error {
 		return err
 	}
 	defer os.RemoveAll(exeDir)
+	kernelDir := filepath.Join(exeDir, "triton-kernels")
+	if kernels != "" {
+		if _, err := os.Stat(filepath.Join(runtimeDir, "Lib", "site-packages", "translocal_vllm", "triton_cache.py")); err != nil {
+			return fmt.Errorf("runtime lacks the bundled kernel loader: %w", err)
+		}
+		cmd := exec.Command(filepath.Join(runtimeDir, "python.exe"), "-I", "-c", stageKernels, kernels, kernelDir)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return err
+		}
+	}
 	log.Println("building Translocal.exe")
 	cmd := exec.Command("go", "tool", "mygo", "build", "-skip-installer", "-o", exeDir)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -112,6 +128,9 @@ func build(runtimeDir, out string) error {
 				return err
 			}
 			if d.IsDir() {
+				if kernels != "" && src == runtimeDir && p == filepath.Join(src, "triton-kernels") {
+					return filepath.SkipDir // replaced with the requested warm-up set below
+				}
 				// __pycache__ is kept: tools/buildruntime precompiles what the
 				// service imports, which saves over a minute on the first start.
 				return nil
@@ -127,6 +146,11 @@ func build(runtimeDir, out string) error {
 	}
 	if err := add(runtimeDir, "runtime"); err != nil {
 		return err
+	}
+	if kernels != "" {
+		if err := add(kernelDir, "runtime/triton-kernels"); err != nil {
+			return err
+		}
 	}
 	// Translocal's own licence; the runtime's packages keep theirs in their
 	// .dist-info folders.

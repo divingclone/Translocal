@@ -69,6 +69,19 @@ Hy-MT2 NVFP4 和 Index-Translate 2B FP4 可在 **设置 → 性能 → 启动策
 - **自动**。Hy-MT2 直接捕获完整 CUDA Graph，省去模型编译。Index-Translate 保留模型编译，两个模型都减少了预先捕获的批次尺寸。最大并发、上下文和显存上限仍由各自设置决定。
 - **优先吞吐**。使用完整编译和原有的 CUDA Graph 批次尺寸，适合持续批量翻译。开启 Index-Translate 的 MTP 低延迟模式时，服务使用原有的投机解码配置。
 
+### 服务启动用时
+
+RTX 5090、驱动 610.88，使用默认的自动策略。每项测试开始前都已下载模型，并将便携 ZIP 解压到新目录。用 `tools/dev serve -once` 从空应用缓存启动该模型，计时到第一条中译英返回。
+
+| 解压后第一个启动的模型 | 上一包 | 加入模型索引和调优记录 |
+| --- | ---: | ---: |
+| Hy-MT2 1.8B NVFP4 | 38.7 秒 | 28.7 秒 |
+| Index-Translate 2B FP4 | 71.2 秒 | 52.7 秒 |
+
+先用过 Hy-MT2，再首次启动 Index-Translate，上一包在两个独立目录分别用了 49.6 和 55.7 秒，新包实测 40.7 秒。单次首启受系统文件缓存和编译用时影响。Index-Translate 首次运行模型时的 GPU 预热从 10.8 秒降到 0.6 秒，模型仍在本机编译。
+
+Windows 发布包约 1.13 GiB，其中包括 256 个 SM120 Triton 内核。新增的 Transformers 模型导出索引和 6 份 Triton 调优记录使 ZIP 增加了 33,584 字节。索引适用于包内所有显卡配置。调优记录来自 RTX 5090 和 610.88 驱动。
+
 ## 开发
 
 需要 Go 1.27.3+；构建运行环境另需 [uv](https://docs.astral.sh/uv/)。开发时用 `TRANSLOCAL_HOME` 指向项目目录，程序就使用其中的 `runtime/`、`models/`、`data/`。
@@ -77,7 +90,7 @@ Hy-MT2 NVFP4 和 Index-Translate 2B FP4 可在 **设置 → 性能 → 启动策
 $env:TRANSLOCAL_HOME = (Get-Location).Path
 go test ./...                                         # 单元测试（含真实显卡查询和界面渲染）
 go run ./tools/buildruntime -out runtime -mirror cn   # 生成运行环境（cn 使用国内镜像）
-go run ./tools/buildruntime -out runtime -update      # 只更新插件与源码修正，用于开发
+go run ./tools/buildruntime -out runtime -update      # 更新插件、源码修正及预编译文件
 go run ./tools/dev download index-translate-2b        # 不开窗口下载模型
 go run ./tools/dev serve -once index-translate-2b     # 启动服务并翻译示例
 go run ./tools/bench -model hy-mt2-1.8b -c 32,256     # 吞吐测试
@@ -95,14 +108,16 @@ go run .                                              # 运行程序
 - 安装 `python/translocal_vllm` 插件；
 - 裁掉推理用不到的文件（`prune.go`），并用 PE 导入表检查确保没有剩余库依赖被裁掉的 DLL。`torch_cuda.dll` 链接了 cuFFT、cuSPARSE、cuSOLVER，但文本推理从不调用它们：这三个库（共 535 MiB）换成占位 DLL（`stubdll.go`），只导出 torch 用到的函数名，调用时返回错误码。FlashAttention 2（362 MiB）也不打包，两个模型都用 Triton attention。torch 的 C++ 头文件和 CMake 文件只在编译扩展时用到（需要 Visual Studio），连同 pip 和只有安装器才读的 dist-info 记录一起裁掉，文件数从 4.36 万降到 3.32 万，解压、移动、删除都快一些；RECORD 保留，`cuda.pathfinder` 靠它找 CUDA DLL，`nvidia/cu13/include` 也保留，humming 内核运行时用 NVRTC 编译要用。运行环境从 4.8 GiB 裁到 2.11 GiB，ZIP 约 1.12 GiB，实测吞吐不变；
 - 检查 vLLM 全部源码能编译，确认 CUDA 可用；
-- 预编译服务启动时导入的 Python 模块（`precompile.py`），按源码哈希校验，不受解压工具对时间戳精度的处理影响；不预编译时首次启动要多花一分钟以上。这一步同时是导入检查：任何入口模块导入失败（比如裁掉了它要的包）都会让构建失败。
+- 构建时导入服务和引擎使用的模块，生成与源码一起发布的 Python 字节码（`precompile.py`）。启动时 Python 可以直接读取这些字节码，省去逐个打开源码校验哈希的开销。开发时修改插件或运行环境源码后，运行上面的 `-update` 重新生成字节码。
+- 构建时用 Transformers 自身的扫描器生成模型导出索引，并核对读回的模块名、符号和后端要求。启动 API 和引擎进程时都可以直接读取这份索引。随包提供的 vLLM 架构信息另由 vLLM 核对源码哈希。使用模型编译的配置会在用户机器上生成计算图，后续可从 `data/cache/v` 载入 AOT 缓存。
 - Windows 上同时启动 API 进程和单 GPU 引擎进程，让两者并行导入 Python 模块。API 完成配置后通过进程间管道交给引擎。如果进程环境不兼容，会使用 vLLM 自带的进程启动方式。服务停止后两个进程一起退出。
+- 发布前，在单独的便携目录用新构建的运行库和空的 `data/cache` 启动两个模型，覆盖自动和优先吞吐策略并完成翻译，再用 `go run ./tools/package -triton-cache <便携目录>/data/cache/t` 打包。CUDA 内核按 Triton 的编译器、源码、GPU 架构和参数缓存键匹配。调优记录还核对显卡型号、计算能力、总显存和驱动版本，命中后 Triton 可复用已测过的内核配置。本机缓存优先，缺失或不匹配的配置仍在本机测量。
 
 ### Windows 上的处理
 
 - **Hy-MT2**：vLLM 0.29 起删除了原生 Hunyuan 实现，改走 Transformers 后端；该后端不能编译，动态 RoPE 还会让 CUDA Graph 捕获失败。插件在 vLLM 的 Llama 实现上补出 Hunyuan（RoPE 后的 QK RMSNorm），恢复编译和 CUDA Graph。
 - **Index-Translate**：Qwen3.5 线性注意力在 RTX 50 上默认用 FlashInfer 的 prefill 内核，它需要在用户机器上 JIT 编译（要 CUDA Toolkit 和 Visual Studio），因此改用 Triton/FLA 内核。
-- **路径长度**：编译缓存嵌套很深，Windows 默认限制路径 260 字符；关闭 vLLM 的 AOT 编译缓存（它的目录名是 64 位哈希）并缩短缓存目录名。程序所在路径过长时，启动前会提示用户换到短路径。
+- **路径长度**。AOT 缓存使用短目录名和 128 位缓存键，给 PyTorch 嵌套的缓存文件留出空间。程序所在路径过长时，启动前会提示用户换到短路径。
 - **进程管理**：vLLM 的引擎进程崩溃后，API 进程在 Windows 上可能一直挂着不退出；监管器检测到引擎崩溃就结束整个进程树，并显示首个异常作为原因。
 
 ## 许可

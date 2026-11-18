@@ -228,10 +228,8 @@ func environment(host []string, rt Runtime, cacheDir string, extra map[string]st
 		"VLLM_NO_USAGE_STATS":    "1", "VLLM_DO_NOT_TRACK": "1", "DO_NOT_TRACK": "1",
 		"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
 		// Compile caches nest deeply, and Windows limits paths to 260
-		// characters unless long paths are enabled machine-wide. vLLM's AOT
-		// cache adds a 64-character hash per level; the regular compile
-		// cache uses 10 and still skips recompiling on later starts. The
-		// folder names are kept to one letter for the same reason.
+		// characters unless long paths are enabled machine-wide. Only a
+		// runtime built with compact AOT paths opts in via its manifest.
 		"VLLM_USE_AOT_COMPILE":      "0",
 		"VLLM_CACHE_ROOT":           filepath.Join(cacheDir, "v"),
 		"TRITON_CACHE_DIR":          filepath.Join(cacheDir, "t"),

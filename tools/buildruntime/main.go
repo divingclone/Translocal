@@ -52,6 +52,16 @@ var indexes = map[string][]string{
 // fails the build until its fixes are reviewed again.
 var sourceFixes = []struct{ file, old, new, why string }{
 	{
+		file: "transformers/utils/import_utils.py",
+		old: `    import_structure = create_import_structure_from_path(module_path)
+    spread_dict = spread_import_structure(import_structure)`,
+		new: `    from translocal_vllm.model_index import load as load_bundled_model_index
+    spread_dict = load_bundled_model_index(module_path)
+    if spread_dict is None:
+        spread_dict = spread_import_structure(create_import_structure_from_path(module_path))`,
+		why: "reuse the build's Transformers model export index in the API and engine processes",
+	},
+	{
 		file: "vllm/v1/engine/utils.py",
 		old: `process_kind="EngineCore",
                     ):
@@ -64,6 +74,38 @@ var sourceFixes = []struct{ file, old, new, why string }{
                         else:
                             proc.start()`,
 		why: "use the preloaded single-GPU engine process if the launcher started one",
+	},
+	{
+		file: "vllm/model_executor/models/registry.py",
+		old: `modelinfo_path = self._get_cache_dir() / self._get_cache_filename()
+                with open(modelinfo_path, encoding="utf-8") as file:`,
+		new: `modelinfo_path = self._get_cache_dir() / self._get_cache_filename()
+                if not modelinfo_path.is_file():
+                    modelinfo_path = Path(sys.prefix) / "modelinfos" / self._get_cache_filename()
+                with open(modelinfo_path, encoding="utf-8") as file:`,
+		why: "reuse the bundled architecture inspection on first launch; vLLM still checks its source hash",
+	},
+	{
+		file: "vllm/compilation/decorators.py",
+		old:  `factors.append(_model_hash_key(self.forward))`,
+		new: `factors.extend((_model_hash_key(self.forward), torch.__version__,
+                            torch.version.cuda, envs.CUDA_VISIBLE_DEVICES))`,
+		why: "scope saved graphs to the selected GPU UUID and bundled torch/CUDA build when a portable folder moves",
+	},
+	{
+		file: "vllm/compilation/decorators.py",
+		old: `                "torch_compile_cache",
+                "torch_aot_compile",
+                hash_key,`,
+		new: `                "a",
+                hash_key[:32],`,
+		why: "keep the per-machine AOT cache within the Windows path limit",
+	},
+	{
+		file: "vllm/compilation/decorators.py",
+		old:  `inductor_cache = os.path.join(cache_dir, "inductor_cache")`,
+		new:  `inductor_cache = os.path.join(cache_dir, "i")`,
+		why:  "leave room for PyTorch's two nested 52-character AOTAutograd keys",
 	},
 	{
 		file: "vllm/v1/attention/backends/flashinfer.py",
@@ -122,6 +164,13 @@ var runtimeEnv = map[string]string{
 	// Prebuilt FlashInfer sampling kernels are not bundled; vLLM's own
 	// sampler is used instead of compiling FlashInfer on the user's machine.
 	"VLLM_USE_FLASHINFER_SAMPLER": "0",
+	// This runtime uses short AOT paths. Older runtimes keep the launcher's
+	// default of 0 because their nested paths can exceed MAX_PATH.
+	"VLLM_USE_AOT_COMPILE": "1",
+	// Production kernels do not need compiler IR or source line tables.
+	"TRITON_STORE_BINARY_ONLY": "1",
+	"TRITON_DISABLE_LINE_INFO": "1",
+	"TRITON_CACHE_MANAGER":     "translocal_vllm.triton_cache:TranslationKernelCache",
 }
 
 func main() {
@@ -505,12 +554,12 @@ var precompileScript string
 // first start does not compile them (precompile.py).
 func precompile(python string) error {
 	log.Println("precompiling")
-	return run(python, "-I", "-c", precompileScript)
+	return run(python, "-I", "--check-hash-based-pycs", "always", "-c", precompileScript)
 }
 
 // smoke imports the stack and checks CUDA works with the local driver.
 func smoke(python string) error {
-	return run(python, "-I", "-c", `
+	return run(python, "-I", "--check-hash-based-pycs", "always", "-c", `
 import torch, vllm, translocal_vllm
 assert torch.cuda.is_available(), "CUDA unavailable"
 import pathlib
