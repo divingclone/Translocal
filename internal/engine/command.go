@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"translocal/internal/config"
 	"translocal/internal/models"
 )
 
@@ -69,6 +70,7 @@ type Launch struct {
 
 // Launch builds the vLLM server command for p.
 func (p Plan) Launch(rt Runtime, cacheDir string) Launch {
+	extraArgs := strings.Fields(os.Getenv("TRANSLOCAL_VLLM_ARGS"))
 	args := []string{
 		"-s", "-X", "utf8", "-m", "vllm.entrypoints.cli.main", "serve", p.ModelDir,
 		"--host", p.Host,
@@ -95,8 +97,15 @@ func (p Plan) Launch(rt Runtime, cacheDir string) Launch {
 	}
 	args = append(args, p.Model.Args...)
 	args = append(args, p.Variant.Args...)
+	if p.Variant.SparseGraphs && p.StartupMode != config.StartupThroughput && !(p.LowLatency && p.Model.MTP != "") && len(extraArgs) == 0 {
+		args = append(args, p.Variant.AutoArgs...)
+		args = append(args, "--cudagraph-capture-sizes")
+		for _, size := range captureSizes(p.GraphTokens, p.MaxSeqs) {
+			args = append(args, strconv.Itoa(size))
+		}
+	}
 	// For benchmarks and debugging only: extra space-separated arguments.
-	args = append(args, strings.Fields(os.Getenv("TRANSLOCAL_VLLM_ARGS"))...)
+	args = append(args, extraArgs...)
 
 	env := map[string]string{}
 	for k, v := range rt.Manifest.Env {
@@ -117,6 +126,24 @@ func (p Plan) Launch(rt Runtime, cacheDir string) Launch {
 		Env:  environment(os.Environ(), rt, cacheDir, env),
 		Dir:  rt.Dir,
 	}
+}
+
+// Capture every small decode batch used by the standard schedule, then widen
+// the intervals as the batch grows. Keep the configured concurrency and the
+// largest mixed batch exact, including after an automatic memory retry.
+func captureSizes(limit, maxSeqs int) []int {
+	sizes := []int{}
+	for _, size := range []int{1, 2, 4, 8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896} {
+		if size < limit && size != maxSeqs {
+			sizes = append(sizes, size)
+		}
+	}
+	if maxSeqs > 0 && maxSeqs < limit {
+		sizes = append(sizes, maxSeqs)
+	}
+	sizes = append(sizes, limit)
+	sort.Ints(sizes)
+	return sizes
 }
 
 func samplingJSON(s models.Sampling) string {

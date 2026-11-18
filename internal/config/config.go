@@ -56,25 +56,31 @@ func (p Paths) SettingsFile() string { return filepath.Join(p.Data, "settings.js
 
 // Settings are the user's choices. Zero values mean "automatic" where noted.
 type Settings struct {
-	Model      string  `json:"model"`      // active model ID; empty until one is downloaded
-	GPU        string  `json:"gpu"`        // GPU UUID; empty = the one with most free memory
-	VRAMGiB    float64 `json:"vramGiB"`    // VRAM budget; 0 = automatic
-	ContextLen int     `json:"contextLen"` // max tokens per request; 0 = model default
-	MaxSeqs    int     `json:"maxSeqs"`    // max concurrent requests; 0 = default
-	LowLatency bool    `json:"lowLatency"` // speculative decoding with the model's MTP head, if it has one
-	Port       int     `json:"port"`
-	LAN        bool    `json:"lan"`       // listen on all interfaces instead of 127.0.0.1
-	APIKey     string  `json:"apiKey"`    // empty = no authentication (local only)
-	AutoStart  bool    `json:"autoStart"` // start the service when the app opens
-	SaveLogs   bool    `json:"saveLogs"`  // also write service output to data/logs; off = memory only
-	ModelsDir  string  `json:"modelsDir"` // empty = <app>/models
-	Mirror     string  `json:"mirror"`    // download source: auto, huggingface, hf-mirror
-	SourceLang string  `json:"sourceLang"`
-	TargetLang string  `json:"targetLang"`
+	Model       string  `json:"model"`      // active model ID; empty until one is downloaded
+	GPU         string  `json:"gpu"`        // GPU UUID; empty = the one with most free memory
+	VRAMGiB     float64 `json:"vramGiB"`    // VRAM budget; 0 = automatic
+	ContextLen  int     `json:"contextLen"` // max tokens per request; 0 = model default
+	MaxSeqs     int     `json:"maxSeqs"`    // max concurrent requests; 0 = default
+	LowLatency  bool    `json:"lowLatency"` // speculative decoding with the model's MTP head, if it has one
+	StartupMode int     `json:"startupMode"`
+	Port        int     `json:"port"`
+	LAN         bool    `json:"lan"`       // listen on all interfaces instead of 127.0.0.1
+	APIKey      string  `json:"apiKey"`    // empty = no authentication (local only)
+	AutoStart   bool    `json:"autoStart"` // start the service when the app opens
+	SaveLogs    bool    `json:"saveLogs"`  // also write service output to data/logs; off = memory only
+	ModelsDir   string  `json:"modelsDir"` // empty = <app>/models
+	Mirror      string  `json:"mirror"`    // download source: auto, huggingface, hf-mirror
+	SourceLang  string  `json:"sourceLang"`
+	TargetLang  string  `json:"targetLang"`
 }
 
 // Mirrors are the accepted download sources.
 var Mirrors = []string{"auto", "huggingface", "hf-mirror"}
+
+const (
+	StartupAuto       = 0
+	StartupThroughput = 2 // Persisted in settings.json. The retired mode used 1.
+)
 
 // Defaults returns the settings of a fresh install.
 func Defaults() Settings {
@@ -85,6 +91,9 @@ func Defaults() Settings {
 // a hand-edited file, so the rest of the app can trust them.
 func (s *Settings) Normalize() {
 	d := Defaults()
+	if s.StartupMode != StartupThroughput {
+		s.StartupMode = StartupAuto
+	}
 	if s.Port < 1024 || s.Port > 65535 {
 		s.Port = d.Port
 	}

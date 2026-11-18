@@ -436,7 +436,8 @@ func (a *App) plan() (engine.Plan, error) {
 	return engine.NewPlan(engine.Config{
 		Model: m, Variant: v, ModelDir: filepath.Join(s.ModelsFolder(a.Paths), m.DirName(v)), Device: d,
 		VRAMGiB: s.VRAMGiB, ContextLen: s.ContextLen, MaxSeqs: s.MaxSeqs, LowLatency: s.LowLatency,
-		Host: host, Port: s.Port, APIKey: s.APIKey,
+		StartupMode: s.StartupMode,
+		Host:        host, Port: s.Port, APIKey: s.APIKey,
 	})
 }
 
@@ -494,7 +495,7 @@ func (l limit) apply(p engine.Plan) engine.Plan {
 // limitKey identifies a configuration by what the user chose.
 func limitKey(p engine.Plan) string {
 	c := p.Config
-	return fmt.Sprintf("%s/%s/%d/%d/%d/%t", c.Model.ID, c.Variant.ID, p.BudgetBytes>>26, c.ContextLen, c.MaxSeqs, c.LowLatency)
+	return fmt.Sprintf("%s/%s/%d/%d/%d/%t/%d", c.Model.ID, c.Variant.ID, p.BudgetBytes>>26, c.ContextLen, c.MaxSeqs, c.LowLatency, c.StartupMode)
 }
 
 // retryWithinBudget is the supervisor's retry hook. When a small VRAM budget
@@ -571,6 +572,7 @@ func (a *App) NeedsRestart() bool {
 		host = "0.0.0.0"
 	}
 	return r.Model != m || r.Variant != v || r.Config.VRAMGiB != s.VRAMGiB || r.Config.ContextLen != s.ContextLen ||
+		(v.SparseGraphs && !(s.LowLatency && m.MTP != "") && r.StartupMode != s.StartupMode) ||
 		r.Config.MaxSeqs != s.MaxSeqs || (r.LowLatency != s.LowLatency && m.MTP != "") || r.Port != s.Port || r.Host != host || r.APIKey != s.APIKey ||
 		(s.GPU != "" && r.Device.UUID != s.GPU)
 }

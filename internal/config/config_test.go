@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,20 @@ func TestNormalize(t *testing.T) {
 	}
 	if !strings.HasPrefix(s.APIKey, "sk-") || len(s.APIKey) < 30 {
 		t.Errorf("LAN access must generate an API key, got %q", s.APIKey)
+	}
+}
+
+func TestLoadSavedStartupMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	for _, tc := range []struct{ saved, want int }{{0, StartupAuto}, {1, StartupAuto}, {2, StartupThroughput}} {
+		saved := fmt.Sprintf(`{"startupMode":%d,"port":26127}`, tc.saved)
+		if err := os.WriteFile(path, []byte(saved), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(path)
+		if err != nil || s.StartupMode != tc.want || s.Port != 26127 {
+			t.Fatalf("load startupMode %d: got %+v, %v", tc.saved, s, err)
+		}
 	}
 }
 

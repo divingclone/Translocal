@@ -64,6 +64,11 @@ Hy-MT2 开启了前缀缓存（各请求共享的指令模板只算一次）并�
 
 低延迟模式用 Index-Translate 自带的 MTP 层做投机解码：少量并发时快 15–30%，但混合架构下每个请求要多占几份状态缓存，大量并发时吞吐下降约 30%（显存小时更明显），所以默认关闭。
 
+Hy-MT2 NVFP4 和 Index-Translate 2B FP4 可在 **设置 → 性能 → 启动策略** 选择：
+
+- **自动**。Hy-MT2 直接捕获完整 CUDA Graph，省去模型编译。Index-Translate 保留模型编译，两个模型都减少了预先捕获的批次尺寸。最大并发、上下文和显存上限仍由各自设置决定。
+- **优先吞吐**。使用完整编译和原有的 CUDA Graph 批次尺寸，适合持续批量翻译。开启 Index-Translate 的 MTP 低延迟模式时，服务使用原有的投机解码配置。
+
 ## 开发
 
 需要 Go 1.27.3+；构建运行环境另需 [uv](https://docs.astral.sh/uv/)。开发时用 `TRANSLOCAL_HOME` 指向项目目录，程序就使用其中的 `runtime/`、`models/`、`data/`。

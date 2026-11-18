@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"translocal/internal/config"
 	"translocal/internal/gpu"
 	"translocal/internal/models"
 )
@@ -98,6 +99,7 @@ func TestPlanRejectsWrongVariant(t *testing.T) {
 }
 
 func TestLaunch(t *testing.T) {
+	t.Setenv("TRANSLOCAL_VLLM_ARGS", "")
 	c := testConfig(t, "index-translate-2b", 28, 32)
 	c.APIKey = "sk-secret"
 	p, _ := NewPlan(c)
@@ -417,6 +419,42 @@ func TestLaunchLowLatency(t *testing.T) {
 	p, _ = NewPlan(c)
 	if strings.Contains(strings.Join(p.Launch(rt, "").Args, " "), "--speculative-config") {
 		t.Error("Hy-MT2 has no MTP head")
+	}
+}
+
+func TestStartupModes(t *testing.T) {
+	t.Setenv("TRANSLOCAL_VLLM_ARGS", "")
+	rt := Runtime{}
+	for _, tc := range []struct {
+		model                   string
+		mode                    int
+		mtp, sparse, uncompiled bool
+	}{
+		{"hy-mt2-1.8b", config.StartupAuto, false, true, true},
+		{"hy-mt2-1.8b", config.StartupThroughput, false, false, false},
+		{"index-translate-2b", config.StartupAuto, false, true, false},
+		{"index-translate-2b", config.StartupThroughput, false, false, false},
+		{"index-translate-2b", config.StartupAuto, true, false, false},
+	} {
+		c := testConfig(t, tc.model, 28, 32)
+		c.LowLatency, c.StartupMode = tc.mtp, tc.mode
+		p, err := NewPlan(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := p.Launch(rt, "")
+		if slices.Contains(l.Args, "--cudagraph-capture-sizes") != tc.sparse ||
+			slices.Contains(l.Args, "--compilation-config") != tc.uncompiled {
+			t.Errorf("incorrect startup settings for %+v: %v", tc, l.Args)
+		}
+	}
+	for _, n := range []int{1, 32, 196, 256, 512, 1024} {
+		limit := graphTokens(n, 2048)
+		sizes := captureSizes(limit, n)
+		if sizes[0] != 1 || sizes[len(sizes)-1] != limit || !slices.IsSorted(sizes) ||
+			len(slices.Compact(slices.Clone(sizes))) != len(sizes) || (n <= limit && !slices.Contains(sizes, n)) {
+			t.Errorf("incorrect capture sizes for concurrency %d: %v", n, sizes)
+		}
 	}
 }
 

@@ -20,6 +20,7 @@ type choice struct {
 }
 
 var (
+	startupChoices = []choice{{config.StartupAuto, "自动"}, {config.StartupThroughput, "优先吞吐"}}
 	contextChoices = []choice{{0, "默认（8K）"}, {4096, "4K"}, {8192, "8K"}, {16384, "16K"}, {32768, "32K"}}
 	seqChoices     = []choice{{0, fmt.Sprintf("默认（%d）", engine.DefaultMaxSeqs)}, {32, "32"}, {64, "64"}, {128, "128"}, {256, "256"}, {512, "512"}}
 )
@@ -150,6 +151,14 @@ func (g *GUI) performanceSettings(c *ui.Context, s config.Settings) {
 			}
 		}).Description("同时处理的请求数上限。实际能同时处理多少还取决于 KV 缓存的大小。")
 
+		if m, v, ok := g.app.ActiveModel(); ok && v.SparseGraphs && !(s.LowLatency && m.MTP != "") {
+			mode := choiceName(startupChoices, s.StartupMode)
+			ui.Field(c, "启动策略", func() {
+				if ui.Select(c, &mode, choiceNames(startupChoices)).Width(160).Changed() {
+					g.changeSettings(func(s *config.Settings) { s.StartupMode = choiceValue(startupChoices, mode) })
+				}
+			}).Description("自动按模型选择配置。优先吞吐会编译模型并捕获更多 CUDA Graph，适合长时间连续翻译。")
+		}
 		low := s.LowLatency
 		desc := "用模型自带的 MTP 层做投机解码：翻译单句或少量并发时快 15–30%，但大量并发（长文、批量调用 API）时总吞吐下降约 30%，显存小时更明显。仅 Index-Translate 支持。"
 		if m, _, ok := g.app.ActiveModel(); ok && m.MTP == "" {

@@ -32,17 +32,18 @@ const (
 
 // Config is what the user chose, before validation.
 type Config struct {
-	Model      *models.Model
-	Variant    *models.Variant
-	ModelDir   string
-	Device     gpu.Device
-	VRAMGiB    float64 // budget; 0 = automatic
-	ContextLen int     // 0 = model default
-	MaxSeqs    int     // 0 = DefaultMaxSeqs
-	LowLatency bool    // use the model's MTP head for speculative decoding, if any
-	Host       string
-	Port       int
-	APIKey     string
+	Model       *models.Model
+	Variant     *models.Variant
+	ModelDir    string
+	Device      gpu.Device
+	VRAMGiB     float64 // budget; 0 = automatic
+	ContextLen  int     // 0 = model default
+	MaxSeqs     int     // 0 = DefaultMaxSeqs
+	LowLatency  bool    // use the model's MTP head for speculative decoding, if any
+	StartupMode int
+	Host        string
+	Port        int
+	APIKey      string
 }
 
 // Plan is a validated launch configuration.

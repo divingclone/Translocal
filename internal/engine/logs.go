@@ -63,6 +63,8 @@ func cleanLine(s string) string {
 func stage(line string) string {
 	switch {
 	case strings.Contains(line, "Loading weights took"), strings.Contains(line, "Model loading took"):
+		return "测量显存与预热模型"
+	case strings.Contains(line, "Using cache directory:") && strings.Contains(line, "torch.compile"):
 		return "编译计算图（首次启动较慢，之后会使用缓存）"
 	case strings.Contains(line, "Loading safetensors"), strings.Contains(line, "Starting to load model"):
 		return "加载模型权重"

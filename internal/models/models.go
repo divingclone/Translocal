@@ -71,6 +71,8 @@ type Variant struct {
 	// for the measuring noise of vLLM near its limit (about 0.3 GiB).
 	MinVRAMGiB         float64
 	RecommendedVRAMGiB float64
+	SparseGraphs       bool              // use the tuned CUDA graph capture sizes in automatic mode
+	AutoArgs           []string          // extra automatic-mode arguments for this graph schedule
 	Args               []string          // extra `vllm serve` arguments
 	Env                map[string]string // extra environment for vLLM
 }
@@ -218,7 +220,8 @@ var registry = []*Model{
 				ID: "nvfp4", Label: "NVFP4", Repo: "divingclone/Hy-MT2-1.8B-NVFP4-vLLM",
 				Revision: "2fa2734cffce6dbea70e442095ba1c0f539d23e5", DownloadGB: 1.4,
 				MinSM: 120, MinVRAMGiB: 2.5, RecommendedVRAMGiB: 4,
-				Args: []string{"--linear-backend", "cutlass"},
+				Args: []string{"--linear-backend", "cutlass"}, SparseGraphs: true,
+				AutoArgs: []string{"--compilation-config", `{"mode":0,"cudagraph_mode":"FULL"}`},
 			},
 			{
 				ID: "int4", Label: "INT4", Repo: "divingclone/Hy-MT2-1.8B-INT4-vLLM",
@@ -241,7 +244,8 @@ var registry = []*Model{
 			{
 				ID: "fp4", Label: "FP4", Repo: "IndexTeam/Index-Translate-2B-FP4",
 				Revision: "bf49b475ce2b75307f4da835a9d2e06758a6f040", DownloadGB: 3.2,
-				MinSM: 120, MinVRAMGiB: 3.5, RecommendedVRAMGiB: 8,
+				SparseGraphs: true,
+				MinSM:        120, MinVRAMGiB: 3.5, RecommendedVRAMGiB: 8,
 			},
 			{
 				ID: "fp8", Label: "FP8", Repo: "IndexTeam/Index-Translate-2B-FP8",
