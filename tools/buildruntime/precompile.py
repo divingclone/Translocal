@@ -1,17 +1,21 @@
 """Compiles the Python modules a translation service imports.
 
 Without bytecode the first start spends over a minute compiling some 6,000
-modules. The generated runtime ships source and bytecode together. Hash
-bytecode survives ZIP timestamp changes, and CPython can load it without
-opening each source file. Build and update regenerate it from source.
+modules. Those the service imports go into one bundle file, which spares
+each process thousands of file opens (translocal_vllm/code_bundle.py). The
+build and `-update` regenerate it from source.
 """
 import importlib
 import importlib.util
 import os
 import py_compile
+import subprocess
 import sys
 import warnings
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+
+from translocal_vllm import code_bundle
 
 warnings.filterwarnings("ignore")
 
@@ -67,18 +71,29 @@ for arch in ("HunYuanDenseV1ForCausalLM", "Qwen3_5ForConditionalGeneration", "Qw
     if model._load_modelinfo_from_cache(model._get_modelinfo_module_hash(Path(source))) is None:
         sys.exit(f"missing or stale bundled model info for {arch}")
 
-# Imports above (including subprocesses) have written bytecode for the
-# hot set. Rebuild those files only, including modules unloaded since
-# import. Other modules retain normal source validation when first used.
-lib = Path(sys.prefix, "Lib")
+# Bundle what the imports above loaded (code_bundle.py), except modules
+# Python imports before site-packages' .pth files install the bundle.
+startup = set(subprocess.run([sys.executable, "-I", "-c", "import sys; print(*sys.modules)"],
+                             capture_output=True, text=True, check=True).stdout.split())
+prefix = os.path.normcase(os.path.join(sys.prefix, ""))
+hot = [name for name, module in list(sys.modules.items())
+       if name not in startup and (spec := getattr(module, "__spec__", None)) is not None
+       and spec.name == name and isinstance(spec.loader, SourceFileLoader)
+       and spec.origin.endswith(".py") and os.path.normcase(spec.origin).startswith(prefix)]
+bundled = {os.path.normcase(os.path.join(sys.prefix, entry[0])) for entry in code_bundle.build(hot).values()}
+
+# Their bytecode files are now redundant. Other bytecode written by the
+# imports above (subprocesses, unloaded modules) is checked against a hash
+# of its source, which survives ZIP tools changing timestamps.
 compiled = 0
-for cached in lib.rglob(f"*.{sys.implementation.cache_tag}.pyc"):
+for cached in Path(sys.prefix, "Lib").rglob(f"*.{sys.implementation.cache_tag}.pyc"):
     if cached.parent.name != "__pycache__":
         continue
-    source = Path(importlib.util.source_from_cache(str(cached)))
-    if source.is_file():
-        py_compile.compile(str(source), doraise=True,
-                           dfile=str(source.relative_to(sys.prefix)),
-                           invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    source = importlib.util.source_from_cache(str(cached))
+    if os.path.normcase(source) in bundled:
+        cached.unlink()
+    elif os.path.isfile(source):
+        py_compile.compile(source, doraise=True, dfile=os.path.relpath(source, sys.prefix),
+                           invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
         compiled += 1
-print(f"precompiled {compiled} modules")
+print(f"bundled {len(bundled)} modules, precompiled {compiled} more")

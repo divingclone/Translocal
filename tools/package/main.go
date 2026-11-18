@@ -131,8 +131,8 @@ func build(runtimeDir, out, kernels string) error {
 				if kernels != "" && src == runtimeDir && p == filepath.Join(src, "triton-kernels") {
 					return filepath.SkipDir // replaced with the requested warm-up set below
 				}
-				// __pycache__ is kept: tools/buildruntime precompiles what the
-				// service imports, which saves over a minute on the first start.
+				// __pycache__ is kept: it holds bytecode for the modules the
+				// code bundle (translocal-code.bin) does not cover.
 				return nil
 			}
 			rel, _ := filepath.Rel(src, p)

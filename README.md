@@ -90,7 +90,7 @@ Windows 发布包约 1.13 GiB，其中包括 256 个 SM120 Triton 内核。新�
 $env:TRANSLOCAL_HOME = (Get-Location).Path
 go test ./...                                         # 单元测试（含真实显卡查询和界面渲染）
 go run ./tools/buildruntime -out runtime -mirror cn   # 生成运行环境（cn 使用国内镜像）
-go run ./tools/buildruntime -out runtime -update      # 更新插件、源码修正及预编译文件
+go run ./tools/buildruntime -out runtime -update      # 更新插件、源码修正和代码包
 go run ./tools/dev download index-translate-2b        # 不开窗口下载模型
 go run ./tools/dev serve -once index-translate-2b     # 启动服务并翻译示例
 go run ./tools/bench -model hy-mt2-1.8b -c 32,256     # 吞吐测试
@@ -108,7 +108,7 @@ go run .                                              # 运行程序
 - 安装 `python/translocal_vllm` 插件；
 - 裁掉推理用不到的文件（`prune.go`），并用 PE 导入表检查确保没有剩余库依赖被裁掉的 DLL。`torch_cuda.dll` 链接了 cuFFT、cuSPARSE、cuSOLVER，但文本推理从不调用它们：这三个库（共 535 MiB）换成占位 DLL（`stubdll.go`），只导出 torch 用到的函数名，调用时返回错误码。FlashAttention 2（362 MiB）也不打包，两个模型都用 Triton attention。torch 的 C++ 头文件和 CMake 文件只在编译扩展时用到（需要 Visual Studio），连同 pip 和只有安装器才读的 dist-info 记录一起裁掉，文件数从 4.36 万降到 3.32 万，解压、移动、删除都快一些；RECORD 保留，`cuda.pathfinder` 靠它找 CUDA DLL，`nvidia/cu13/include` 也保留，humming 内核运行时用 NVRTC 编译要用。运行环境从 4.8 GiB 裁到 2.11 GiB，ZIP 约 1.12 GiB，实测吞吐不变；
 - 检查 vLLM 全部源码能编译，确认 CUDA 可用；
-- 构建时导入服务和引擎使用的模块，生成与源码一起发布的 Python 字节码（`precompile.py`）。启动时 Python 可以直接读取这些字节码，省去逐个打开源码校验哈希的开销。开发时修改插件或运行环境源码后，运行上面的 `-update` 重新生成字节码。
+- 构建时导入服务和引擎用到的模块（约 5,600 个），把它们的字节码从源码编译进一个文件 `runtime/translocal-code.bin`（`precompile.py`）。运行环境里每个 Python 进程启动时由 `_translocal.pth` 把它映射进内存（`translocal_vllm/code_bundle.py`）。Windows 上逐个打开几千个 `.pyc` 时，主要开销在打开文件和 stat 上，每个进程要多花两秒多。模块的 `__file__`、`__path__` 和源码文件不变，变的只是字节码的来源，代码包里没有的模块照常导入。这些模块的 `.pyc` 不再打包，ZIP 因此少了约 5,600 个文件。导入这一步同时是检查：任何入口模块导入失败（比如裁掉了它要的包）都会让构建失败。修改插件或运行环境源码后，运行上面的 `-update` 重新生成代码包。
 - 构建时用 Transformers 自身的扫描器生成模型导出索引，并核对读回的模块名、符号和后端要求。启动 API 和引擎进程时都可以直接读取这份索引。随包提供的 vLLM 架构信息另由 vLLM 核对源码哈希。使用模型编译的配置会在用户机器上生成计算图，后续可从 `data/cache/v` 载入 AOT 缓存。
 - Windows 上同时启动 API 进程和单 GPU 引擎进程，让两者并行导入 Python 模块。API 完成配置后通过进程间管道交给引擎。如果进程环境不兼容，会使用 vLLM 自带的进程启动方式。服务停止后两个进程一起退出。
 - 发布前，在单独的便携目录用新构建的运行库和空的 `data/cache` 启动两个模型，覆盖自动和优先吞吐策略并完成翻译，再用 `go run ./tools/package -triton-cache <便携目录>/data/cache/t` 打包。CUDA 内核按 Triton 的编译器、源码、GPU 架构和参数缓存键匹配。调优记录还核对显卡型号、计算能力、总显存和驱动版本，命中后 Triton 可复用已测过的内核配置。本机缓存优先，缺失或不匹配的配置仍在本机测量。
