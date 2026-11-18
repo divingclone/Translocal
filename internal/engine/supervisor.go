@@ -324,7 +324,7 @@ func (p Plan) BaseURL() string { return "http://127.0.0.1:" + strconv.Itoa(p.Por
 func (s *Supervisor) poll(ctx context.Context, p Plan) {
 	base := p.BaseURL()
 	deadline := time.Now().Add(startupTimeout)
-	tick := time.NewTicker(500 * time.Millisecond)
+	tick := time.NewTicker(100 * time.Millisecond) // readiness shows without a visible delay
 	defer tick.Stop()
 	for !s.healthy(ctx, base) {
 		select {
