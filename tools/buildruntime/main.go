@@ -52,6 +52,20 @@ var indexes = map[string][]string{
 // fails the build until its fixes are reviewed again.
 var sourceFixes = []struct{ file, old, new, why string }{
 	{
+		file: "vllm/v1/engine/utils.py",
+		old: `process_kind="EngineCore",
+                    ):
+                        proc.start()`,
+		new: `process_kind="EngineCore",
+                    ):
+                        if local_engine_count == 1 and not is_dp and not vllm_config.parallel_config.numa_bind:
+                            from translocal_vllm.parallel_start import start_core
+                            self.processes[0] = start_core(proc, proc._kwargs)
+                        else:
+                            proc.start()`,
+		why: "use the preloaded single-GPU engine process if the launcher started one",
+	},
+	{
 		file: "vllm/v1/attention/backends/flashinfer.py",
 		old:  `if platform.system() == "Windows" && platform.machine().lower() == 'arm64':`,
 		new:  `if platform.system() == "Windows" and platform.machine().lower() == 'arm64':`,
@@ -74,7 +88,7 @@ var sourceFixes = []struct{ file, old, new, why string }{
 }
 
 // applySourceFixes corrects files of a fresh install. With applied set, as
-// for -update, a fix whose original text is gone counts as done.
+// for -update, accept the replacement if it is already present.
 func applySourceFixes(root string, applied bool) error {
 	for _, fix := range sourceFixes {
 		path := filepath.Join(root, "Lib", "site-packages", filepath.FromSlash(fix.file))
@@ -86,7 +100,7 @@ func applySourceFixes(root string, applied bool) error {
 			fix.old = strings.ReplaceAll(fix.old, "\n", "\r\n")
 			fix.new = strings.ReplaceAll(fix.new, "\n", "\r\n")
 		}
-		if applied && !strings.Contains(string(data), fix.old) {
+		if applied && !strings.Contains(string(data), fix.old) && strings.Contains(string(data), fix.new) {
 			continue
 		}
 		if n := strings.Count(string(data), fix.old); n != 1 {
@@ -212,7 +226,10 @@ func updateRuntime(dir string) error {
 	if err := smoke(python); err != nil {
 		return err
 	}
-	return precompile(python)
+	if err := precompile(python); err != nil {
+		return err
+	}
+	return writeManifest(python, dir)
 }
 
 func run(name string, args ...string) error {
@@ -475,6 +492,7 @@ func writeManifest(python, root string) error {
 		return err
 	}
 	manifest["env"] = runtimeEnv
+	manifest["parallelStart"] = true
 	text, _ := json.MarshalIndent(manifest, "", "  ")
 	log.Printf("  %s", data)
 	return os.WriteFile(filepath.Join(root, "translocal-runtime.json"), text, 0o644)

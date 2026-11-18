@@ -28,10 +28,11 @@ type Runtime struct {
 // runtime build. Env carries settings that depend on how the runtime was
 // built, e.g. which optional libraries were removed.
 type RuntimeManifest struct {
-	Python string            `json:"python"`
-	Torch  string            `json:"torch"`
-	VLLM   string            `json:"vllm"`
-	Env    map[string]string `json:"env"`
+	ParallelStart bool              `json:"parallelStart"`
+	Python        string            `json:"python"`
+	Torch         string            `json:"torch"`
+	VLLM          string            `json:"vllm"`
+	Env           map[string]string `json:"env"`
 }
 
 const manifestName = "translocal-runtime.json"
@@ -70,9 +71,22 @@ type Launch struct {
 
 // Launch builds the vLLM server command for p.
 func (p Plan) Launch(rt Runtime, cacheDir string) Launch {
+	// The single HTTP server has a dedicated entry point. The general CLI
+	// imports and constructs parsers for every subcommand, including bench.
+	// -c also avoids importing the API launcher again in Windows spawn.
 	extraArgs := strings.Fields(os.Getenv("TRANSLOCAL_VLLM_ARGS"))
-	args := []string{
-		"-s", "-X", "utf8", "-m", "vllm.entrypoints.cli.main", "serve", p.ModelDir,
+	args := []string{"-s", "-X", "utf8"}
+	if len(extraArgs) == 0 {
+		entry := "from vllm.entrypoints.launchers.api_server.entry import main; main()"
+		if rt.Manifest.ParallelStart {
+			entry = "from translocal_vllm.parallel_start import serve; serve()"
+		}
+		args = append(args, "-c", entry, "--model", p.ModelDir)
+	} else {
+		// Debug options can select other serve modes handled by the CLI.
+		args = append(args, "-m", "vllm.entrypoints.cli.main", "serve", p.ModelDir)
+	}
+	args = append(args,
 		"--host", p.Host,
 		"--port", strconv.Itoa(p.Port),
 		"--served-model-name", ServedName, p.Model.ID,
@@ -87,7 +101,7 @@ func (p Plan) Launch(rt Runtime, cacheDir string) Launch {
 		"--generation-config", "vllm",
 		"--override-generation-config", samplingJSON(p.Model.Family.Sampling),
 		"--disable-uvicorn-access-log",
-	}
+	)
 	if p.LowLatency && p.Model.MTP != "" {
 		args = append(args, "--speculative-config", p.Model.MTP)
 	}

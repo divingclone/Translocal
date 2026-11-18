@@ -16,7 +16,8 @@ warnings.filterwarnings("ignore")
 # models, quantizations and kernels.
 ENTRY_POINTS = [
     "vllm.entrypoints.cli.main",
-    "vllm.entrypoints.openai.api_server",
+    "vllm.entrypoints.launchers.api_server.entry",
+    "vllm.entrypoints.launchers.cli_args",
     "vllm.v1.engine.core",
     "vllm.v1.worker.gpu_worker",
     "vllm.v1.sample.sampler",
@@ -27,6 +28,7 @@ ENTRY_POINTS = [
     "vllm.v1.attention.backends.triton_attn",
     "vllm.v1.attention.backends.flash_attn",
     "translocal_vllm.hunyuan",
+    "translocal_vllm.parallel_start",
     "torch._inductor.compile_fx",
     "torch._inductor.codecache",
     "triton.compiler.compiler",

@@ -107,7 +107,7 @@ func TestLaunch(t *testing.T) {
 	l := p.Launch(rt, `C:\T\data\cache`)
 	args := strings.Join(l.Args, " ")
 	for _, want := range []string{
-		"-m vllm.entrypoints.cli.main serve D:\\models\\x",
+		"from vllm.entrypoints.launchers.api_server.entry import main; main() --model D:\\models\\x",
 		"--served-model-name translocal index-translate-2b",
 		"--gpu-memory-utilization 0.250",
 		"--max-cudagraph-capture-size 512",
@@ -144,6 +144,12 @@ func TestLaunch(t *testing.T) {
 		strings.Contains(args, "default-chat-template-kwargs") || !strings.Contains(args, "--linear-backend cutlass") ||
 		!strings.Contains(args, "--max-num-batched-tokens 4096 --max-cudagraph-capture-size 1024") || !strings.Contains(args, "--enable-prefix-caching") {
 		t.Errorf("Hy-MT2 args: %s", args)
+	}
+
+	t.Setenv("TRANSLOCAL_VLLM_ARGS", "--enforce-eager")
+	args = strings.Join(p.Launch(rt, "").Args, " ")
+	if !strings.Contains(args, `-m vllm.entrypoints.cli.main serve D:\models\x`) || !strings.HasSuffix(args, "--enforce-eager") {
+		t.Errorf("debug CLI args: %s", args)
 	}
 }
 
@@ -424,7 +430,7 @@ func TestLaunchLowLatency(t *testing.T) {
 
 func TestStartupModes(t *testing.T) {
 	t.Setenv("TRANSLOCAL_VLLM_ARGS", "")
-	rt := Runtime{}
+	rt := Runtime{Manifest: RuntimeManifest{ParallelStart: true}}
 	for _, tc := range []struct {
 		model                   string
 		mode                    int
@@ -443,7 +449,8 @@ func TestStartupModes(t *testing.T) {
 			t.Fatal(err)
 		}
 		l := p.Launch(rt, "")
-		if slices.Contains(l.Args, "--cudagraph-capture-sizes") != tc.sparse ||
+		if !slices.Contains(l.Args, "from translocal_vllm.parallel_start import serve; serve()") ||
+			slices.Contains(l.Args, "--cudagraph-capture-sizes") != tc.sparse ||
 			slices.Contains(l.Args, "--compilation-config") != tc.uncompiled {
 			t.Errorf("incorrect startup settings for %+v: %v", tc, l.Args)
 		}
