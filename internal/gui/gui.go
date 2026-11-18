@@ -64,8 +64,8 @@ func (g *GUI) EnableOpenAtLogin(on bool, set func(bool) error) {
 
 // Pages, by sidebar ID.
 const (
-	pageTranslate = "translate"
 	pageService   = "service"
+	pageTranslate = "translate"
 	pageModels    = "models"
 	pageSettings  = "settings"
 )
@@ -73,7 +73,7 @@ const (
 // New creates the window state for a.
 func New(a *app.App) *GUI {
 	s := a.Settings()
-	g := &GUI{app: a, page: pageTranslate, source: s.SourceLang, target: s.TargetLang}
+	g := &GUI{app: a, page: pageService, source: s.SourceLang, target: s.TargetLang}
 	if _, _, ok := a.ActiveModel(); !ok {
 		g.page = pageModels // nothing to translate with yet
 	}
@@ -128,10 +128,10 @@ func (g *GUI) View(c *ui.Context) {
 		g.sidebar(c)
 		ui.Column(c).Grow(1).Basis(0).Padding(20, 24).Gap(16).Children(func() {
 			switch g.page {
-			case pageTranslate:
-				g.translatePage(c)
 			case pageService:
 				g.servicePage(c)
+			case pageTranslate:
+				g.translatePage(c)
 			case pageModels:
 				g.modelsPage(c)
 			case pageSettings:
@@ -149,8 +149,8 @@ func (g *GUI) sidebar(c *ui.Context) {
 		})
 		ui.Sidebar(c, &g.page, func() {
 			ui.SidebarSection(c, "", nil, func() {
-				ui.SidebarItem(c, pageTranslate, iconTranslate, "翻译")
 				ui.SidebarItem(c, pageService, iconService, "服务")
+				ui.SidebarItem(c, pageTranslate, iconTranslate, "翻译")
 				ui.SidebarItem(c, pageModels, iconModels, "模型")
 				ui.SidebarItem(c, pageSettings, iconSettings, "设置")
 			})
