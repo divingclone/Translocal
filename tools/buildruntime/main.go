@@ -76,6 +76,115 @@ var sourceFixes = []struct{ file, old, new, why string }{
 		why: "use the preloaded single-GPU engine process if the launcher started one",
 	},
 	{
+		file: "vllm/v1/engine/async_llm.py",
+		old: `        self.renderer = renderer = renderer_from_config(self.vllm_config)
+
+        # Convert EngineInput --> EngineCoreRequest.`,
+		new: `        # Start the engine core first. The renderer loads and copies the
+        # tokenizer (seconds) in a thread while the engine loads the model.
+        # The client only needs it to start the multimodal warmup.
+        from concurrent.futures import ThreadPoolExecutor
+
+        def build_renderer():
+            renderer = renderer_from_config(self.vllm_config)
+            # Also load the processor chat template (cached) that the
+            # server's chat warmup looks up once the engine is ready.
+            from vllm.renderers.hf import HfRenderer, resolve_chat_template
+
+            if isinstance(renderer, HfRenderer):
+                try:
+                    resolve_chat_template(
+                        renderer.tokenizer, None, None, model_config=self.model_config
+                    )
+                except Exception:
+                    pass  # the warmup reports it
+            return renderer
+
+        with ThreadPoolExecutor(1, thread_name_prefix="renderer") as pool:
+            pending_renderer = pool.submit(build_renderer)
+            self.engine_core = EngineCoreClient.make_async_mp_client(
+                vllm_config=vllm_config,
+                executor_class=executor_class,
+                log_stats=self.log_stats,
+                client_addresses=client_addresses,
+                client_count=client_count,
+                client_index=client_index,
+            )
+            self.renderer = renderer = pending_renderer.result()
+        renderer.start_mm_warmup_in_background()
+
+        # Convert EngineInput --> EngineCoreRequest.`,
+		why: "load the tokenizer while the engine process starts instead of before",
+	},
+	{
+		file: "vllm/v1/engine/async_llm.py",
+		old: `        # EngineCore (starts the engine in background process).
+        # Hand the renderer to the client so it can start the frontend MM
+        # warmup only after engine-core fork (the why is in
+        # BaseRenderer.start_mm_warmup_in_background). The warmup is joined
+        # by reset_mm_cache / warmup / shutdown.
+        self.engine_core = EngineCoreClient.make_async_mp_client(
+            vllm_config=vllm_config,
+            executor_class=executor_class,
+            log_stats=self.log_stats,
+            client_addresses=client_addresses,
+            client_count=client_count,
+            client_index=client_index,
+            renderer=renderer,
+        )
+`,
+		new: `        # The engine core client is created before the renderer, above.
+`,
+		why: "the engine core client is now created before the renderer (above)",
+	},
+	{
+		file: "vllm/model_executor/models/qwen3_5.py",
+		old:  `from vllm.tokenizers.registry import cached_tokenizer_from_config`,
+		new: `from vllm.tokenizers import registry as _tokenizer_registry
+
+
+class _VideoTokenizer:
+    """The tokenizer the model keeps for video inputs, loaded on first use."""
+
+    def __init__(self, model_config):
+        self._model_config, self._tokenizer = model_config, None
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        if self._tokenizer is None:
+            self._tokenizer = _tokenizer_registry.cached_tokenizer_from_config(self._model_config)
+        return getattr(self._tokenizer, name)
+
+
+cached_tokenizer_from_config = _VideoTokenizer`,
+		why: "do not load the tokenizer in the engine for video pruning, which text translation never uses",
+	},
+	{
+		file: "vllm/v1/structured_output/__init__.py",
+		old: `            self.tokenizer = cached_tokenizer_from_config(
+                model_config=self.vllm_config.model_config
+            )`,
+		new: `            self._tokenizer = None  # loaded on first use, see tokenizer`,
+		why: "load the structured-output tokenizer on first use; the engine is ready 0.7 s sooner",
+	},
+	{
+		file: "vllm/v1/structured_output/__init__.py",
+		old:  `    def _get_reasoner(self, request: "Request") -> "ReasoningParser | None":`,
+		new: `    @property
+    def tokenizer(self):
+        # Only structured-output requests use it. Loading it in a thread
+        # would not help: tokenizers holds the GIL while parsing.
+        if self._tokenizer is None:
+            self._tokenizer = cached_tokenizer_from_config(
+                model_config=self.vllm_config.model_config
+            )
+        return self._tokenizer
+
+    def _get_reasoner(self, request: "Request") -> "ReasoningParser | None":`,
+		why: "the structured-output tokenizer, loaded on first use",
+	},
+	{
 		file: "vllm/model_executor/models/registry.py",
 		old: `modelinfo_path = self._get_cache_dir() / self._get_cache_filename()
                 with open(modelinfo_path, encoding="utf-8") as file:`,
@@ -130,7 +239,8 @@ var sourceFixes = []struct{ file, old, new, why string }{
 }
 
 // applySourceFixes corrects files of a fresh install. With applied set, as
-// for -update, accept the replacement if it is already present.
+// for -update, a fix whose replacement is already present counts as done;
+// the replacement may contain the original, as when a fix adds lines.
 func applySourceFixes(root string, applied bool) error {
 	for _, fix := range sourceFixes {
 		path := filepath.Join(root, "Lib", "site-packages", filepath.FromSlash(fix.file))
@@ -142,7 +252,7 @@ func applySourceFixes(root string, applied bool) error {
 			fix.old = strings.ReplaceAll(fix.old, "\n", "\r\n")
 			fix.new = strings.ReplaceAll(fix.new, "\n", "\r\n")
 		}
-		if applied && !strings.Contains(string(data), fix.old) && strings.Contains(string(data), fix.new) {
+		if applied && strings.Contains(string(data), fix.new) {
 			continue
 		}
 		if n := strings.Count(string(data), fix.old); n != 1 {
