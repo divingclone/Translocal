@@ -49,7 +49,7 @@ func TestFreshInstallOpensModels(t *testing.T) {
 		t.Errorf("without a model the window should open on the models page, got %q", g.page)
 	}
 	tt.Frame()
-	for _, want := range []string{"Hy-MT2 1.8B", "Index-Translate 2B", "发布介绍", "下载设置"} {
+	for _, want := range []string{"Hy-MT3 1.8B", "Hy-MT2 1.8B", "Index-Translate 2B", "发布介绍", "下载设置"} {
 		if !tt.HasText(want) {
 			t.Errorf("models page lacks %q; texts %q", want, tt.Texts())
 		}

@@ -44,7 +44,7 @@ const readme = `Translocal %s
 
 系统要求
 - Windows 10/11 64 位
-- NVIDIA RTX 30 系列或更新的显卡（Hy-MT2 需 4 GB 显存，Index-Translate 需 6 GB），以及支持 CUDA 13 的最新驱动
+- NVIDIA RTX 30 系列或更新的显卡（Hy-MT3 / Hy-MT2 需 4 GB 显存，Index-Translate 需 6 GB），以及支持 CUDA 13 的最新驱动
 
 文件夹说明
 - runtime\  Python 与 vLLM 运行环境

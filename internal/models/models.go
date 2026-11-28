@@ -139,6 +139,39 @@ func Lookup(id string) (*Model, bool) {
 	return nil, false
 }
 
+func hyMTPrompt(text string, source, target Language) string {
+	// The card gives Chinese and English prompts with matching language
+	// names; use the Chinese one whenever Chinese is involved.
+	name, english := target.Name, target.English
+	if target.Code == "nb" {
+		// Hy-MT3's card lists nb as 挪威语 / Norwegian alongside nn (新挪威语).
+		name, english = "挪威语", "Norwegian"
+	}
+	if isChinese(target) || isChinese(source) || (source == Auto && looksChinese(text)) {
+		return "将以下文本翻译为" + name + "，注意只需要输出翻译后的结果，不要额外解释：\n\n" + text
+	}
+	return "Translate the following text into " + english +
+		". Note that you should only output the translated result without any additional explanation:\n\n" + text
+}
+
+var hyMT3 = &Family{
+	ID: "hy-mt3",
+	Languages: []string{
+		"zh", "en", "ja", "ko", "zh-Hant", "yue", "fr", "de", "es", "pt", "it", "ru",
+		"ar", "tr", "th", "vi", "ms", "id", "fil", "hi", "pl", "cs", "nl", "uk", "fa", "he",
+		"km", "my", "gu", "ur", "te", "mr", "bn", "ta",
+		"el", "ro", "sv", "da", "nb", "nn", "fi", "hu", "sk", "bg", "sr", "hr", "sl",
+		"sq", "mk", "be", "lt", "lv", "et", "is", "ga", "gd", "cy", "ca", "gl", "eu",
+		"af", "lb", "mt", "eo", "yi", "hy", "ka", "az", "uz", "ky", "tk", "tg", "tt", "ba",
+		"ku", "ckb", "ps", "ne", "si", "pa", "sd", "as", "or", "kn", "ml", "sa", "lo",
+		"jv", "su", "ceb", "war", "sw", "am", "so", "mg", "ht",
+		"bo", "ug", "kk-Arab", "kk-Cyrl", "mn-Mong", "mn-Cyrl",
+	},
+	// Recommended by the Hy-MT3 model card for the 1.8B and 7B models.
+	Sampling: Sampling{Temperature: 0.7, TopP: 0.6, TopK: 20, RepetitionPenalty: 1.05},
+	prompt:   hyMTPrompt,
+}
+
 var hyMT2 = &Family{
 	ID: "hy-mt2",
 	Languages: []string{"zh", "en", "ja", "ko", "zh-Hant", "yue", "fr", "de", "es", "pt", "it", "ru",
@@ -146,15 +179,7 @@ var hyMT2 = &Family{
 		"my", "gu", "ur", "te", "mr", "bn", "ta", "bo", "kk", "mn", "ug"},
 	// Recommended by the Hy-MT2 model card for the 1.8B and 7B models.
 	Sampling: Sampling{Temperature: 0.7, TopP: 0.6, TopK: 20, RepetitionPenalty: 1.05},
-	prompt: func(text string, source, target Language) string {
-		// The card gives Chinese and English prompts with matching language
-		// names; use the Chinese one whenever Chinese is involved.
-		if isChinese(target) || isChinese(source) || (source == Auto && looksChinese(text)) {
-			return "将以下文本翻译为" + target.Name + "，注意只需要输出翻译后的结果，不要额外解释：\n\n" + text
-		}
-		return "Translate the following text into " + target.English +
-			". Note that you should only output the translated result without any additional explanation:\n\n" + text
-	},
+	prompt:   hyMTPrompt,
 }
 
 var indexTranslate = &Family{
@@ -199,7 +224,39 @@ var indexTranslateArgs = []string{
 // for 1–32 concurrent requests (+20–33% on RTX 5090 with the 2B model).
 const indexTranslateMTP = `{"method":"mtp","num_speculative_tokens":2}`
 
+var hyMTArgs = []string{
+	"--kv-cache-dtype", "int8_per_token_head",
+	"--attention-backend", "TRITON_ATTN",
+}
+
 var registry = []*Model{
+	{
+		ID:            "hy-mt3-1.8b",
+		Name:          "Hy-MT3 1.8B",
+		Publisher:     "腾讯混元",
+		Summary:       "轻量快速，102 种语言互译",
+		Homepage:      "https://github.com/Tencent-Hunyuan/Hy-MT3/blob/main/README_CN.md",
+		Family:        hyMT3,
+		ContextLen:    8192,
+		BatchTokens:   4096,
+		PrefixCaching: true,
+		Args:          hyMTArgs,
+		Variants: []Variant{
+			{
+				ID: "nvfp4", Label: "NVFP4", Repo: "divingclone/Hy-MT3-1.8B-NVFP4-vLLM",
+				Revision: "ef5fef8f63b43950e071ff31da3a721ee5bae089", DownloadGB: 1.4,
+				MinSM: 120, MinVRAMGiB: 2.5, RecommendedVRAMGiB: 4,
+				Args: []string{"--linear-backend", "cutlass"}, SparseGraphs: true,
+				AutoArgs: []string{"--compilation-config", `{"mode":0,"cudagraph_mode":"FULL"}`},
+			},
+			{
+				ID: "int4", Label: "INT4", Repo: "divingclone/Hy-MT3-1.8B-INT4-vLLM",
+				Revision: "01248c1050c2e072ea27008d84880fbcf309330e", DownloadGB: 1.3,
+				MinSM: 80, MinVRAMGiB: 2.5, RecommendedVRAMGiB: 5,
+				Args: []string{"--linear-backend", "marlin"},
+			},
+		},
+	},
 	{
 		ID:         "hy-mt2-1.8b",
 		Name:       "Hy-MT2 1.8B",
@@ -213,10 +270,7 @@ var registry = []*Model{
 		// at 256 over neither. Index-Translate gained 1% from 4096-token steps.
 		BatchTokens:   4096,
 		PrefixCaching: true,
-		Args: []string{
-			"--kv-cache-dtype", "int8_per_token_head",
-			"--attention-backend", "TRITON_ATTN",
-		},
+		Args:          hyMTArgs,
 		Variants: []Variant{
 			{
 				ID: "nvfp4", Label: "NVFP4", Repo: "divingclone/Hy-MT2-1.8B-NVFP4-vLLM",

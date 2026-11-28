@@ -24,10 +24,22 @@ func TestRegistryIsConsistent(t *testing.T) {
 		if m.Family == nil || m.ContextLen <= 0 || len(m.Variants) == 0 || !strings.HasPrefix(m.Homepage, "https://") {
 			t.Errorf("%s: incomplete declaration", m.ID)
 		}
+		seenCodes := map[string]bool{}
+		seenNames := map[string]bool{}
 		for _, code := range m.Family.Languages {
-			if _, ok := LookupLanguage(code); !ok || code == "" {
+			l, ok := LookupLanguage(code)
+			if !ok || code == "" {
 				t.Errorf("%s: unknown language code %q", m.ID, code)
+				continue
 			}
+			if seenCodes[code] {
+				t.Errorf("%s: duplicate language code %q", m.ID, code)
+			}
+			seenCodes[code] = true
+			if seenNames[l.Name] {
+				t.Errorf("%s: duplicate language name %q", m.ID, l.Name)
+			}
+			seenNames[l.Name] = true
 		}
 		prev := 1 << 30
 		for _, v := range m.Variants {
@@ -46,15 +58,45 @@ func TestRegistryIsConsistent(t *testing.T) {
 }
 
 func TestVariantFor(t *testing.T) {
-	m, _ := Lookup("hy-mt2-1.8b")
-	for sm, want := range map[int]string{120: "nvfp4", 121: "nvfp4", 89: "int4", 86: "int4", 80: "int4"} {
-		v, ok := m.VariantFor(sm)
-		if !ok || v.ID != want {
-			t.Errorf("sm %d: got %v, want %s", sm, v, want)
+	for _, id := range []string{"hy-mt3-1.8b", "hy-mt2-1.8b"} {
+		m, ok := Lookup(id)
+		if !ok {
+			t.Fatalf("missing %s", id)
+		}
+		for sm, want := range map[int]string{120: "nvfp4", 121: "nvfp4", 89: "int4", 86: "int4", 80: "int4"} {
+			v, ok := m.VariantFor(sm)
+			if !ok || v.ID != want {
+				t.Errorf("%s sm %d: got %v, want %s", id, sm, v, want)
+			}
+		}
+		if _, ok := m.VariantFor(75); ok {
+			t.Errorf("%s: RTX 20 (sm 75) must not be supported", id)
 		}
 	}
-	if _, ok := m.VariantFor(75); ok {
-		t.Error("RTX 20 (sm 75) must not be supported")
+}
+
+func TestHyMT3(t *testing.T) {
+	f := hyMT3
+	if got := len(f.Languages); got != 102 {
+		t.Fatalf("Hy-MT3 languages = %d, want 102", got)
+	}
+	if got := f.Prompt("今天天气很好", Auto, lang(t, "nb")); !strings.HasPrefix(got, "将以下文本翻译为挪威语，") {
+		t.Errorf("nb zh prompt = %q", got)
+	}
+	if got := f.Prompt("Hello", lang(t, "en"), lang(t, "nb")); !strings.HasPrefix(got, "Translate the following text into Norwegian.") {
+		t.Errorf("nb en prompt = %q", got)
+	}
+	if got := f.Prompt("今天天气很好", Auto, lang(t, "kk-Arab")); !strings.HasPrefix(got, "将以下文本翻译为阿拉伯字母哈萨克语，") {
+		t.Errorf("kk-Arab prompt = %q", got)
+	}
+	if got := f.Prompt("今天天气很好", Auto, lang(t, "kk-Cyrl")); !strings.HasPrefix(got, "将以下文本翻译为西里尔哈萨克语，") {
+		t.Errorf("kk-Cyrl prompt = %q", got)
+	}
+	if got := f.Prompt("Hello", lang(t, "en"), lang(t, "mn-Mong")); !strings.HasPrefix(got, "Translate the following text into Traditional Mongolian.") {
+		t.Errorf("mn-Mong prompt = %q", got)
+	}
+	if got := f.Prompt("Hello", lang(t, "en"), lang(t, "mn-Cyrl")); !strings.HasPrefix(got, "Translate the following text into Cyrillic Mongolian.") {
+		t.Errorf("mn-Cyrl prompt = %q", got)
 	}
 }
 

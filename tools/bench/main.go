@@ -10,11 +10,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -50,15 +52,112 @@ func main() {
 	seqs := flag.Int("seqs", 0, "server max concurrent requests (0 = default)")
 	vram := flag.Float64("vram", 0, "VRAM budget in GiB (0 = automatic)")
 	lowLatency := flag.Bool("lowlatency", false, "low-latency mode (MTP speculative decoding)")
-	unique := flag.Bool("unique", false, "make every request distinct (a number before the text), so only the prompt template is shared")
+	unique := flag.Bool("unique", false, "make every request of a round distinct (a number before the text), so only the prompt template is shared")
+	casesFile := flag.String("cases", "", "read cases from this file instead and use each one once in the whole run, so no text repeats")
 	dump := flag.String("dump", "", "write the translations of the first measured round to <dump>-c<N>.json, to compare settings")
+	url := flag.String("url", "", "benchmark another OpenAI-compatible server at this base URL instead of starting the service")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 
+	data := casesJSON
+	if *casesFile != "" {
+		var err error
+		if data, err = os.ReadFile(*casesFile); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var cases struct{ Cases []testCase }
-	if err := json.Unmarshal(casesJSON, &cases); err != nil {
+	if err := json.Unmarshal(data, &cases); err != nil {
 		log.Fatal(err)
 	}
+	// The app's client keeps at most translate.Parallel connections; give the
+	// benchmark one connection per concurrent request instead.
+	transport := &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 1024}
+	var m *models.Model
+	var client *translate.Client
+	var a *app.App
+	if *url != "" {
+		// Another OpenAI-compatible server: send the sampling settings and
+		// chat template switches Translocal passes to vLLM on every request.
+		var ok bool
+		if m, ok = models.Lookup(*model); !ok {
+			log.Fatalf("unknown model %q", *model)
+		}
+		extra := map[string]any{"temperature": m.Family.Sampling.Temperature}
+		if s := m.Family.Sampling; s.TopP > 0 {
+			extra["top_p"] = s.TopP
+		}
+		if s := m.Family.Sampling; s.TopK > 0 {
+			extra["top_k"] = s.TopK
+		}
+		if s := m.Family.Sampling; s.RepetitionPenalty > 0 {
+			extra["repeat_penalty"] = s.RepetitionPenalty
+		}
+		if len(m.Family.ChatTemplateKwargs) > 0 {
+			extra["chat_template_kwargs"] = m.Family.ChatTemplateKwargs
+		}
+		client = translate.NewClient(strings.TrimSuffix(*url, "/"), "", "model")
+		client.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: mergeBody{transport, extra}}
+		log.Printf("external server %s, extra request fields %v", *url, extra)
+	} else {
+		a, m, client = startService(*model, *seqs, *vram, *lowLatency)
+		defer a.Close()
+		client.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: transport}
+	}
+	next := 0 // first unused case of -cases
+	for _, level := range strings.Split(*levels, ",") {
+		c, err := strconv.Atoi(strings.TrimSpace(level))
+		if err != nil || c < 1 {
+			log.Fatalf("bad concurrency %q", level)
+		}
+		// Low concurrency needs fewer requests for a stable figure.
+		n := min(*requests, max(32, 16*c))
+		base := make([]testCase, n)
+		for i := range base {
+			base[i] = cases.Cases[i%len(cases.Cases)]
+			if *unique {
+				base[i].Text = fmt.Sprintf("%d. %s", i+1, base[i].Text)
+			}
+		}
+		var results []round
+		for r := 0; r <= *rounds; r++ {
+			work := base
+			if *casesFile != "" {
+				// Never repeat a text: engines that draft from earlier
+				// answers would otherwise copy their own translation.
+				if next+n > len(cases.Cases) {
+					log.Fatalf("%s has %d cases; this run needs more", *casesFile, len(cases.Cases))
+				}
+				work, next = cases.Cases[next:next+n], next+n
+			}
+			res := run(client, m.Family, work, c)
+			if r == 0 {
+				log.Printf("c=%d warm-up: %s", c, res)
+				continue
+			}
+			log.Printf("c=%d round %d: %s", c, r, res)
+			if r == 1 && *dump != "" {
+				data, _ := json.MarshalIndent(res.outputs, "", "  ")
+				if err := os.WriteFile(fmt.Sprintf("%s-c%d.json", *dump, c), data, 0o644); err != nil {
+					log.Fatal(err)
+				}
+			}
+			results = append(results, res)
+		}
+		sort.Slice(results, func(i, j int) bool { return results[i].tps() < results[j].tps() })
+		fmt.Printf("RESULT model=%s c=%d median %s\n", m.ID, c, results[len(results)/2])
+	}
+	if a != nil {
+		if s, err := a.GPU(); err == nil {
+			d, _ := s.Find("")
+			log.Printf("GPU memory in use: %.2f GiB", gpu.GiB(d.UsedBytes()))
+		}
+	}
+}
+
+// startService starts Translocal's own service with the given settings and
+// waits until it is ready.
+func startService(model string, seqs int, vram float64, lowLatency bool) (*app.App, *models.Model, *translate.Client) {
 	paths, err := config.Locate()
 	if err != nil {
 		log.Fatal(err)
@@ -70,12 +169,11 @@ func main() {
 		default:
 		}
 	})
-	defer a.Close()
 	if err := a.TakeLoadError(); err != nil {
 		log.Print(err)
 	}
 	err = a.UpdateSettings(func(s *config.Settings) {
-		s.AutoStart, s.Model, s.MaxSeqs, s.VRAMGiB, s.LowLatency = false, *model, *seqs, *vram, *lowLatency
+		s.AutoStart, s.Model, s.MaxSeqs, s.VRAMGiB, s.LowLatency = false, model, seqs, vram, lowLatency
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -96,47 +194,33 @@ func main() {
 		}
 	}
 	st := a.Service()
-	m := st.Plan.Model
-	client := translate.NewClient(st.Plan.BaseURL(), st.Plan.APIKey, engine.ServedName)
-	// The app's client keeps at most translate.Parallel connections; give the
-	// benchmark one connection per concurrent request instead.
-	client.HTTP = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 1024}}
-	for _, level := range strings.Split(*levels, ",") {
-		c, err := strconv.Atoi(strings.TrimSpace(level))
-		if err != nil || c < 1 {
-			log.Fatalf("bad concurrency %q", level)
+	return a, st.Plan.Model, translate.NewClient(st.Plan.BaseURL(), st.Plan.APIKey, engine.ServedName)
+}
+
+// mergeBody adds fields to every JSON request body.
+type mergeBody struct {
+	next  http.RoundTripper
+	extra map[string]any
+}
+
+func (t mergeBody) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		var body map[string]any
+		data, err := io.ReadAll(req.Body)
+		req.Body.Close()
+		if err != nil {
+			return nil, err
 		}
-		// Low concurrency needs fewer requests for a stable figure.
-		work := make([]testCase, min(*requests, max(32, 16*c)))
-		for i := range work {
-			work[i] = cases.Cases[i%len(cases.Cases)]
-			if *unique {
-				work[i].Text = fmt.Sprintf("%d. %s", i+1, work[i].Text)
+		if err := json.Unmarshal(data, &body); err == nil {
+			for k, v := range t.extra {
+				body[k] = v
 			}
+			data, _ = json.Marshal(body)
 		}
-		var results []round
-		for r := 0; r <= *rounds; r++ {
-			res := run(client, m.Family, work, c)
-			if r == 0 {
-				log.Printf("c=%d warm-up: %s", c, res)
-				continue
-			}
-			log.Printf("c=%d round %d: %s", c, r, res)
-			if r == 1 && *dump != "" {
-				data, _ := json.MarshalIndent(res.outputs, "", "  ")
-				if err := os.WriteFile(fmt.Sprintf("%s-c%d.json", *dump, c), data, 0o644); err != nil {
-					log.Fatal(err)
-				}
-			}
-			results = append(results, res)
-		}
-		sort.Slice(results, func(i, j int) bool { return results[i].tps() < results[j].tps() })
-		fmt.Printf("RESULT model=%s c=%d median %s\n", m.ID, c, results[len(results)/2])
+		req = req.Clone(req.Context())
+		req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(data)), int64(len(data))
 	}
-	if s, err := a.GPU(); err == nil {
-		d, _ := s.Find("")
-		log.Printf("GPU memory in use: %.2f GiB", gpu.GiB(d.UsedBytes()))
-	}
+	return t.next.RoundTrip(req)
 }
 
 type round struct {
