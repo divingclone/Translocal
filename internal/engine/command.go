@@ -111,7 +111,7 @@ func (p Plan) Launch(rt Runtime, cacheDir string) Launch {
 	}
 	args = append(args, p.Model.Args...)
 	args = append(args, p.Variant.Args...)
-	if p.Variant.SparseGraphs && p.StartupMode != config.StartupThroughput && !(p.LowLatency && p.Model.MTP != "") && len(extraArgs) == 0 {
+	if p.Variant.SparseGraphs && p.StartupMode != config.StartupThroughput && len(extraArgs) == 0 {
 		args = append(args, p.Variant.AutoArgs...)
 		args = append(args, "--cudagraph-capture-sizes")
 		for _, size := range captureSizes(p.GraphTokens, p.MaxSeqs) {

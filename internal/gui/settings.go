@@ -151,7 +151,7 @@ func (g *GUI) performanceSettings(c *ui.Context, s config.Settings) {
 			}
 		}).Description("同时处理的请求数上限。实际能同时处理多少还取决于 KV 缓存的大小。")
 
-		if m, v, ok := g.app.ActiveModel(); ok && v.SparseGraphs && !(s.LowLatency && m.MTP != "") {
+		if _, v, ok := g.app.ActiveModel(); ok && v.SparseGraphs {
 			mode := choiceName(startupChoices, s.StartupMode)
 			ui.Field(c, "启动策略", func() {
 				if ui.Select(c, &mode, choiceNames(startupChoices)).Width(160).Changed() {

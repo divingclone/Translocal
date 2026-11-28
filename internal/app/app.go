@@ -572,7 +572,7 @@ func (a *App) NeedsRestart() bool {
 		host = "0.0.0.0"
 	}
 	return r.Model != m || r.Variant != v || r.Config.VRAMGiB != s.VRAMGiB || r.Config.ContextLen != s.ContextLen ||
-		(v.SparseGraphs && !(s.LowLatency && m.MTP != "") && r.StartupMode != s.StartupMode) ||
+		(v.SparseGraphs && r.StartupMode != s.StartupMode) ||
 		r.Config.MaxSeqs != s.MaxSeqs || (r.LowLatency != s.LowLatency && m.MTP != "") || r.Port != s.Port || r.Host != host || r.APIKey != s.APIKey ||
 		(s.GPU != "" && r.Device.UUID != s.GPU)
 }

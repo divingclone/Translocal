@@ -432,17 +432,33 @@ func TestStartupModes(t *testing.T) {
 	t.Setenv("TRANSLOCAL_VLLM_ARGS", "")
 	rt := Runtime{Manifest: RuntimeManifest{ParallelStart: true}}
 	for _, tc := range []struct {
-		model                   string
+		model, variant          string
 		mode                    int
 		mtp, sparse, uncompiled bool
 	}{
-		{"hy-mt2-1.8b", config.StartupAuto, false, true, true},
-		{"hy-mt2-1.8b", config.StartupThroughput, false, false, false},
-		{"index-translate-2b", config.StartupAuto, false, true, false},
-		{"index-translate-2b", config.StartupThroughput, false, false, false},
-		{"index-translate-2b", config.StartupAuto, true, false, false},
+		{"hy-mt3-1.8b", "nvfp4", config.StartupAuto, false, true, true},
+		{"hy-mt3-1.8b", "nvfp4", config.StartupThroughput, false, false, false},
+		{"hy-mt3-1.8b", "int4", config.StartupAuto, false, true, true},
+		{"hy-mt3-1.8b", "int4", config.StartupThroughput, false, false, false},
+		{"hy-mt2-1.8b", "nvfp4", config.StartupAuto, false, true, true},
+		{"hy-mt2-1.8b", "nvfp4", config.StartupThroughput, false, false, false},
+		{"hy-mt2-1.8b", "int4", config.StartupAuto, false, true, true},
+		{"hy-mt2-1.8b", "int4", config.StartupThroughput, false, false, false},
+		{"index-translate-2b", "fp4", config.StartupAuto, false, true, false},
+		{"index-translate-2b", "fp4", config.StartupThroughput, false, false, false},
+		{"index-translate-2b", "fp8", config.StartupAuto, false, true, false},
+		{"index-translate-2b", "fp8", config.StartupThroughput, false, false, false},
+		{"index-translate-2b", "fp4", config.StartupAuto, true, true, false},
+		{"index-translate-2b", "fp4", config.StartupThroughput, true, false, false},
+		{"index-translate-2b", "fp8", config.StartupAuto, true, true, false},
+		{"index-translate-2b", "fp8", config.StartupThroughput, true, false, false},
 	} {
 		c := testConfig(t, tc.model, 28, 32)
+		v, ok := c.Model.Variant(tc.variant)
+		if !ok {
+			t.Fatalf("missing variant %s/%s", tc.model, tc.variant)
+		}
+		c.Variant = v
 		c.LowLatency, c.StartupMode = tc.mtp, tc.mode
 		p, err := NewPlan(c)
 		if err != nil {
