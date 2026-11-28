@@ -191,11 +191,7 @@ func (g *GUI) memoryCard(c *ui.Context, st engine.Status) {
 		others := d.UsedBytes() - ours
 		ui.Text(c, fmt.Sprintf("%s · 共 %.1f GB · 驱动 %s", d.Name, gpu.GiB(total), sys.Driver))
 		// One bar: other programs, Translocal, free.
-		ui.Row(c).Height(12).Radius(6).Clip().Background(t.Border).Children(func() {
-			ui.Box(c).Grow(float32(others) / float32(total)).Basis(0).Background(t.TextMuted)
-			ui.Box(c).Grow(float32(ours) / float32(total)).Basis(0).Background(t.Accent)
-			ui.Box(c).Grow(float32(d.FreeBytes) / float32(total)).Basis(0)
-		})
+		vramBar(c, others, ours, d.FreeBytes, total)
 		ui.Row(c).Gap(16).Children(func() {
 			legend(c, t.TextMuted, fmt.Sprintf("其他程序 %.1f GB", gpu.GiB(others)))
 			legend(c, t.Accent, fmt.Sprintf("Translocal %.1f GB", gpu.GiB(ours)))
@@ -214,6 +210,24 @@ func (g *GUI) memoryCard(c *ui.Context, st engine.Status) {
 				g.page = pageSettings
 			}
 		})
+	})
+}
+
+func vramBar(c *ui.Context, others, ours, free, total uint64) {
+	t := c.Theme()
+	ui.Row(c).Height(12).Radius(6).Clip().AlignItems(ui.Stretch).Background(t.Border).Children(func() {
+		if total == 0 {
+			return
+		}
+		if others > 0 {
+			ui.Box(c).Grow(100 * float32(others) / float32(total)).Basis(0).Height(12).Background(t.TextMuted)
+		}
+		if ours > 0 {
+			ui.Box(c).Grow(100 * float32(ours) / float32(total)).Basis(0).Height(12).Background(t.Accent)
+		}
+		if free > 0 {
+			ui.Box(c).Grow(100 * float32(free) / float32(total)).Basis(0).Height(12)
+		}
 	})
 }
 

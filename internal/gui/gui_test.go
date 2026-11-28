@@ -109,6 +109,40 @@ func TestSwapLanguages(t *testing.T) {
 	}
 }
 
+func TestVRAMBarDrawsSegments(t *testing.T) {
+	// Verify the VRAM usage bar stretches its colored segments to the full
+	// 12 px height instead of collapsing to 0 px in a vertically centered Row.
+	var barAccent, barMuted ui.Color
+	rendered := ui.NewTester(func(c *ui.Context) {
+		th := c.Theme()
+		barMuted, barAccent = th.TextMuted, th.Accent
+		ui.Column(c).Fill().Padding(20).Background(th.Background).Children(func() {
+			vramBar(c, 2, 3, 5, 10)
+		})
+	}, 400, 80)
+	rendered.Frame()
+	img := rendered.Image()
+	var mutedPx, accentPx int
+	near := func(a uint32, b uint8) bool {
+		d := int(a>>8) - int(b)
+		return d >= -4 && d <= 4
+	}
+	for y := 20; y < 32; y++ {
+		for x := 20; x < 380; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if near(r, barMuted.R) && near(g, barMuted.G) && near(b, barMuted.B) {
+				mutedPx++
+			}
+			if near(r, barAccent.R) && near(g, barAccent.G) && near(b, barAccent.B) {
+				accentPx++
+			}
+		}
+	}
+	if mutedPx < 500 || accentPx < 800 {
+		t.Errorf("VRAM bar segments missing: mutedPx=%d accentPx=%d", mutedPx, accentPx)
+	}
+}
+
 func TestVRAMHint(t *testing.T) {
 	v := &models.Variant{MinVRAMGiB: 3.5, RecommendedVRAMGiB: 8}
 	for budget, want := range map[float64]string{
