@@ -7,67 +7,124 @@ import (
 )
 
 // The bundled runtime only serves text translation models. These rules drop
-// files that inference never loads, to keep the portable ZIP small. Every
-// rule must keep the smoke test and real model starts passing; when in
-// doubt, keep the file.
+// files that inference never loads, to keep the portable ZIP small and cut
+// Windows Defender / unpack overhead. Every rule must keep the smoke test
+// and real model starts passing; when in doubt, keep the file.
 
 // optionalPackages are site-packages entries (and their .dist-info) for
-// audio, video, image and debugging features.
-var optionalPackages = []string{"torchaudio", "torchcodec", "pynvvideocodec", "cv2", "opencv_python_headless",
-	"numba", "llvmlite", "z3", "z3_solver", "tilelang",
-	// CuTe DSL kernels, used by vLLM only for DeepSeek and B200-class GPUs.
+// audio, video, image, tracing, debugging, and unused kernel/CLI features.
+var optionalPackages = []string{
+	// Media, vision, and JIT/compiler toolchains unused by text translation.
+	"torchaudio", "torchcodec", "torchvision", "pynvvideocodec", "cv2", "opencv_python_headless",
+	"numba", "llvmlite", "llvmlite.libs", "z3", "z3_solver", "tilelang",
+	// CuTe DSL, FlashInfer, Humming, and CUDA Python bindings: all supported
+	// translation variants use CUTLASS/Marlin in vllm/_C_stable_libtorch.pyd
+	// and Triton (which brings its own headers, TinyCC and PTXAS).
 	"nvidia_cutlass_dsl", "nvidia_cutlass_dsl_libs_base", "nvidia_cutlass_dsl_libs_core",
 	"nvidia_cutlass_dsl_libs_cu12", "nvidia_cutlass_dsl_libs_cu13", "nvidia_cutlass_dsl_packages.pth",
 	"quack", "quack_kernels",
-	// cuDNN's Python frontend (FlashInfer's cuDNN attention) and xformers
-	// (unused by vLLM on Windows). torchvision and CUDA Python stay: vLLM's
-	// Qwen3.5 module and the humming kernels import them when loaded.
+	"flashinfer", "flashinfer_python",
+	"humming", "humming_kernels",
+	"cuda", "cuda_bindings", "cuda_bindings.libs", "cuda_core", "cuda_core.libs",
+	"cuda_pathfinder", "cuda_python", "cuda_tile",
+	// nvidia/cu13 headers and dist-infos (nvidia_ml_py for pynvml stays).
+	"nvidia", "nvidia_cuda_cccl", "nvidia_cuda_crt", "nvidia_cuda_nvcc",
+	"nvidia_cuda_nvrtc", "nvidia_cuda_runtime", "nvidia_nvvm",
+	// cuDNN's Python frontend and xformers (unused on Windows).
 	"cudnn", "nvidia_cudnn_frontend", "xformers",
+	// gRPC / OpenTelemetry tracing (optional; vllm/tracing/otel.py catches ImportError).
+	"grpc", "grpcio", "google", "googleapis_common_protos", "protobuf",
+	"opentelemetry", "opentelemetry_api", "opentelemetry_exporter_http_transport",
+	"opentelemetry_exporter_otlp", "opentelemetry_exporter_otlp_common",
+	"opentelemetry_exporter_otlp_proto_common", "opentelemetry_exporter_otlp_proto_grpc",
+	"opentelemetry_exporter_otlp_proto_http", "opentelemetry_proto", "opentelemetry_sdk",
+	"opentelemetry_semantic_conventions", "opentelemetry_semantic_conventions_ai",
+	// pywin32 COM/MFC stack (torch/_appdirs.py has a ctypes fallback; also removes pywin32.pth).
+	"pywin32", "pywin32_system32", "win32", "win32com", "win32comext",
+	"pythonwin", "adodbapi", "isapi",
+	"pywin32.pth", "pywin32.version.txt", "pywin32.chm", "pythoncom.py", "pywintypes.py",
+	// Offline / unused structured-output backends (xgrammar + tvm_ffi stay).
+	"hf_xet", "cryptography",
+	"llguidance", "outlines_core", "lmformatenforcer", "lm_format_enforcer",
+	// Unused client SDKs, CLI formatters, and build-time code generators.
+	"anthropic", "mistral_common", "pycountry",
+	"pygments", "sentry_sdk", "rignore", "supervisor",
+	"rich", "rich_toolkit", "typer", "shellingham", "markdown_it", "markdown_it_py", "mdurl",
+	"mcp", "mcp_types", "dns", "dnspython",
+	"fastar", "fastapi_cloud_cli",
+	"torch_c_dlpack_ext",
 	// The runtime never installs packages; uv installs them at build time.
-	"pip"}
+	"pip",
+}
 
-// stubbedLibraries are CUDA libraries torch_cuda.dll links to but text
-// inference never calls; build replaces each with a stub DLL (stubdll.go)
-// exporting what the remaining binaries import from it. Together they took
-// 440 MiB of the ZIP.
-var stubbedLibraries = []string{"torch/lib/cufft64_12.dll", "torch/lib/cusparse64_12.dll", "torch/lib/cusolver64_12.dll"}
+// stubbedLibraries are CUDA libraries torch links to but text inference never
+// calls; build replaces each with a stub DLL (stubdll.go) exporting what the
+// remaining binaries import from it.
+var stubbedLibraries = []string{
+	"torch/lib/cufft64_12.dll",
+	"torch/lib/cusparse64_12.dll",
+	"torch/lib/cusolver64_12.dll",
+	"torch/lib/cupti64_2025.3.0.dll",
+}
 
 // testedPackages ship their own test suites inside the package.
 var testedPackages = []string{"numpy", "sympy", "networkx", "mpmath", "PIL", "setuptools", "psutil", "zmq", "pandas", "scipy"}
 
-// pythonExtras are parts of the standard library for GUIs and bundled pip,
-// and ffmpeg, which a video package puts next to them.
+// pythonExtras are parts of the standard library for GUIs, venv, CLI wrappers
+// and bundled pip, plus ffmpeg placed by video packages.
 var pythonExtras = []string{"tcl", "Lib/tkinter", "Lib/idlelib", "Lib/turtledemo", "Lib/ensurepip",
-	"Lib/test", "DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "external"}
+	"Lib/test", "Lib/venv", "Scripts", "DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "external"}
 
 // optionalBinaries are libraries inference never loads, relative to
-// site-packages. cuDNN keeps only its graph API and runtime-compiled
-// engines, which CUDNN_LIB_CONFIG=GRAPH_JIT_ONLY (runtimeEnv) selects.
-// prune refuses to remove a library another remaining one imports.
+// site-packages. prune refuses to remove a library another remaining one imports.
+// Removing unused DLLs from torch/lib also speeds up `import torch`, which
+// eagerly calls LoadLibrary on every DLL in that folder.
 var optionalBinaries = []string{
 	"torch/lib/cudnn_adv64_9.dll",
 	"torch/lib/cudnn_cnn64_9.dll",
 	"torch/lib/cudnn_engines_precompiled64_9.dll",
+	"torch/lib/cudnn_engines_runtime_compiled64_9.dll",
+	"torch/lib/cudnn_graph64_9.dll",
 	"torch/lib/cudnn_heuristic64_9.dll",
 	"torch/lib/cudnn_ops64_9.dll",
 	"torch/lib/cusolverMg64_12.dll",   // multi-GPU solver
+	"torch/lib/caffe2_nvrtc.dll",      // NVRTC bridge, unused
+	"torch/lib/nvrtc64_130_0.dll",     // CUDA runtime compiler (humming pruned; Triton uses PTXAS)
 	"torch/lib/nvrtc64_130_0.alt.dll", // alternate build of the runtime compiler
-	"torch/lib/curand64_10.dll",       // host random API; sampling uses device-side RNG
-	"torch/lib/nvperf_host.dll",       // profiler metrics
-	"torch/lib/cufftw64_12.dll",       // FFTW interface to cuFFT; torch loads every DLL in its folder
-	"torch/lib/nvJitLink_130_0.dll",   // imported only by the real cuSPARSE
-	// Mixture-of-experts kernels; both models are dense.
+	"torch/lib/nvrtc-builtins64_130.dll",
+	"torch/lib/curand64_10.dll",     // host random API; sampling uses device-side RNG
+	"torch/lib/nvperf_host.dll",     // profiler metrics
+	"torch/lib/cufftw64_12.dll",     // FFTW interface to cuFFT; torch loads every DLL in its folder
+	"torch/lib/nvJitLink_130_0.dll", // imported only by the real cuSPARSE
+	"torch/bin/protoc.exe",
+	// Mixture-of-experts, FlashKDA and optional QuTLASS kernels; not used by supported dense models.
 	"vllm/_moe_C_stable_libtorch.pyd",
+	"vllm/_flashkda_C.pyd",
+	"vllm/_qutlass_C.cp312-win_amd64.pyd",
 	// FlashAttention 2. Its loader catches the ImportError and reports FA2
 	// unavailable; the models use Triton attention (2% slower on Index).
 	"vllm/vllm_flash_attn/_vllm_fa2_C.pyd",
+	// Unused Pillow image codec plugins (_imaging and _imagingft stay).
+	"PIL/_avif.cp312-win_amd64.pyd",
+	"PIL/_webp.cp312-win_amd64.pyd",
+	"PIL/_imagingcms.cp312-win_amd64.pyd",
+	"PIL/_imagingtk.cp312-win_amd64.pyd",
 }
 
-// unusedTrees are folders inference never reads, relative to site-packages:
-// kernels for B200 and H100 data-center GPUs, PyNvVideoCodec examples,
-// translations of country names, and other models' Mistral tokenizers.
-var unusedTrees = []string{"vllm/third_party/fmha_sm100", "vllm/third_party/deep_gemm", "samples",
-	"pycountry/locales", "mistral_common/data"}
+// unusedTrees are folders inference never reads, relative to site-packages.
+var unusedTrees = []string{
+	"vllm/third_party/fmha_sm100",
+	"vllm/third_party/deep_gemm",
+	"vllm/benchmarks",
+	"vllm/entrypoints/serve/instrumentator/static",
+	"openai/resources",
+	"triton/backends/amd/include",
+	"triton/backends/amd/lib",
+	"include", // leftover cudnn_frontend C++ headers under site-packages
+	"samples",
+	"pycountry/locales",
+	"mistral_common/data",
+}
 
 // compilerTrees compile CUDA kernels on the user's machine (nvcc, NVVM and
 // kernel sources for FlashInfer's JIT). That needs Visual Studio, which users
@@ -78,14 +135,11 @@ var compilerTrees = []string{"nvidia/cu13/bin", "nvidia/cu13/nvvm",
 
 // buildTrees are torch's C++ headers and CMake files, for compiling
 // extensions and Inductor's C++ code. That needs Visual Studio, which users
-// do not have; Triton kernels use Triton's own headers and TinyCC, and the
-// humming kernels NVRTC compiles use nvidia/cu13/include, which stays.
-// Together they were a fifth of the runtime's files.
+// do not have; Triton kernels use Triton's own headers and TinyCC.
 var buildTrees = []string{"torch/include", "torch/share"}
 
 // installRecords are .dist-info files only installers read. METADATA,
-// entry_points.txt and licences stay, and so does RECORD: cuda.pathfinder
-// finds the CUDA DLLs through it.
+// entry_points.txt, RECORD and licences stay.
 var installRecords = []string{"INSTALLER", "REQUESTED", "WHEEL", "direct_url.json"}
 
 // exclude reports whether a runtime-relative path (slash-separated) is
@@ -140,6 +194,10 @@ func exclude(rel string) (reason string, drop bool) {
 	// Import libraries for linking C++ extensions; nothing is linked at run time.
 	if strings.HasPrefix(rest, "torch/lib/") && (path.Ext(rest) == ".lib" || path.Ext(rest) == ".exp") {
 		return "link-libraries", true
+	}
+	// Type-checking stubs are never imported at run time.
+	if path.Ext(rest) == ".pyi" {
+		return "type-stubs", true
 	}
 	if path.Base(rest) == "__pycache__" || strings.Contains(rest, "/__pycache__/") {
 		return "bytecode-cache", true // rebuilt on first import, inside the app folder

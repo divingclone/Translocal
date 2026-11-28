@@ -53,6 +53,15 @@ var indexes = map[string][]string{
 var sourceFixes = []struct{ file, old, new, why string }{
 	{
 		file: "transformers/utils/import_utils.py",
+		old:  `PACKAGE_DISTRIBUTION_MAPPING = importlib.metadata.packages_distributions()`,
+		new: `from translocal_vllm.model_index import load_packages as _load_bundled_packages
+PACKAGE_DISTRIBUTION_MAPPING = _load_bundled_packages()
+if PACKAGE_DISTRIBUTION_MAPPING is None:
+    PACKAGE_DISTRIBUTION_MAPPING = importlib.metadata.packages_distributions()`,
+		why: "avoid 10,000+ filesystem stat calls from importlib.metadata.packages_distributions() on every process start",
+	},
+	{
+		file: "transformers/utils/import_utils.py",
 		old: `    import_structure = create_import_structure_from_path(module_path)
     spread_dict = spread_import_structure(import_structure)`,
 		new: `    from translocal_vllm.model_index import load as load_bundled_model_index
@@ -60,6 +69,237 @@ var sourceFixes = []struct{ file, old, new, why string }{
     if spread_dict is None:
         spread_dict = spread_import_structure(create_import_structure_from_path(module_path))`,
 		why: "reuse the build's Transformers model export index in the API and engine processes",
+	},
+	{
+		file: "vllm/env_override.py",
+		old: `if is_torch_equal_or_newer("2.10.0") and not is_torch_equal_or_newer("2.12.0.dev"):
+    import builtins as _builtins
+    import pickle
+
+    from torch._dynamo.convert_frame import GraphCaptureOutput
+
+    _original_get_runtime_env = GraphCaptureOutput.get_runtime_env
+
+    def _safe_builtins_dict(builtins_dict: dict) -> dict:
+        """Filter a builtins dict to only picklable entries for serialization."""
+        result = {}
+        for k, v in builtins_dict.items():
+            try:
+                pickle.dumps(v)
+                result[k] = v
+            except Exception:
+                pass
+        return result
+
+    def _patched_get_runtime_env(self):  # type: ignore[no-untyped-def]
+        runtime_env = _original_get_runtime_env(self)
+        for ref in runtime_env.external_refs:
+            if ref not in runtime_env.used_globals:
+                if ref.startswith("__builtins_dict__") and ref in self.f_globals:
+                    runtime_env.used_globals[ref] = _safe_builtins_dict(
+                        self.f_globals[ref]
+                    )
+                elif hasattr(_builtins, ref):
+                    runtime_env.used_globals[ref] = getattr(_builtins, ref)
+        return runtime_env
+
+    GraphCaptureOutput.get_runtime_env = _patched_get_runtime_env`,
+		new: `if is_torch_equal_or_newer("2.10.0") and not is_torch_equal_or_newer("2.12.0.dev"):
+    def _apply_dynamo_runtime_env_patch() -> None:
+        import builtins as _builtins
+        import pickle
+
+        from torch._dynamo.convert_frame import GraphCaptureOutput
+
+        if getattr(GraphCaptureOutput, "_vllm_runtime_env_patched", False):
+            return
+        _original_get_runtime_env = GraphCaptureOutput.get_runtime_env
+
+        def _safe_builtins_dict(builtins_dict: dict) -> dict:
+            """Filter a builtins dict to only picklable entries for serialization."""
+            result = {}
+            for k, v in builtins_dict.items():
+                try:
+                    pickle.dumps(v)
+                    result[k] = v
+                except Exception:
+                    pass
+            return result
+
+        def _patched_get_runtime_env(self):  # type: ignore[no-untyped-def]
+            runtime_env = _original_get_runtime_env(self)
+            for ref in runtime_env.external_refs:
+                if ref not in runtime_env.used_globals:
+                    if ref.startswith("__builtins_dict__") and ref in self.f_globals:
+                        runtime_env.used_globals[ref] = _safe_builtins_dict(
+                            self.f_globals[ref]
+                        )
+                    elif hasattr(_builtins, ref):
+                        runtime_env.used_globals[ref] = getattr(_builtins, ref)
+            return runtime_env
+
+        GraphCaptureOutput.get_runtime_env = _patched_get_runtime_env
+        GraphCaptureOutput._vllm_runtime_env_patched = True  # type: ignore[attr-defined]
+
+    def _patch_dynamo_runtime_env_lazy() -> None:
+        import importlib.abc
+        import importlib.util
+        import sys
+
+        target_name = "torch._dynamo.convert_frame"
+        if target_name in sys.modules:
+            _apply_dynamo_runtime_env_patch()
+            return
+
+        class _DynamoRuntimeEnvPatchFinder(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path, target=None):
+                if fullname != target_name:
+                    return None
+                sys.meta_path.remove(self)
+                spec = importlib.util.find_spec(fullname)
+                if spec is None or spec.loader is None:
+                    return None
+                original_exec = spec.loader.exec_module
+
+                def _exec_then_patch(module):
+                    original_exec(module)
+                    _apply_dynamo_runtime_env_patch()
+
+                spec.loader.exec_module = _exec_then_patch  # type: ignore[method-assign]
+                return spec
+
+        sys.meta_path.insert(0, _DynamoRuntimeEnvPatchFinder())
+
+    _patch_dynamo_runtime_env_lazy()`,
+		why: "defer importing torch._dynamo until compilation runs instead of on every `import vllm`",
+	},
+	{
+		file: "vllm/env_override.py",
+		old: `    # torch/_inductor/graph.py imports the symbol at module load time:
+    #   from torch._inductor.lowering import FALLBACK_ALLOW_LIST
+    # so we also need to overwrite the local binding in the graph module if
+    # it has already been imported.
+    try:
+        from torch._inductor import graph as _graph
+
+        if hasattr(_graph, "FALLBACK_ALLOW_LIST"):
+            _graph.FALLBACK_ALLOW_LIST = _lowering.FALLBACK_ALLOW_LIST
+    except ImportError:
+        pass
+
+
+_patch_inductor_fallback_allow_list()`,
+		new: `    import sys
+
+    _graph = sys.modules.get("torch._inductor.graph")
+    if _graph is not None and hasattr(_graph, "FALLBACK_ALLOW_LIST"):
+        _graph.FALLBACK_ALLOW_LIST = _lowering.FALLBACK_ALLOW_LIST
+
+
+def _patch_inductor_fallback_allow_list_lazy() -> None:
+    import importlib.abc
+    import importlib.util
+    import sys
+
+    target_name = "torch._inductor.lowering"
+    if target_name in sys.modules:
+        _patch_inductor_fallback_allow_list()
+        return
+
+    class _FallbackAllowListPatchFinder(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path, target=None):
+            if fullname != target_name:
+                return None
+            sys.meta_path.remove(self)
+            spec = importlib.util.find_spec(fullname)
+            if spec is None or spec.loader is None:
+                return None
+            original_exec = spec.loader.exec_module
+
+            def _exec_then_patch(module):
+                original_exec(module)
+                _patch_inductor_fallback_allow_list()
+
+            spec.loader.exec_module = _exec_then_patch  # type: ignore[method-assign]
+            return spec
+
+    sys.meta_path.insert(0, _FallbackAllowListPatchFinder())
+
+
+_patch_inductor_fallback_allow_list_lazy()`,
+		why: "defer importing torch._inductor until compilation runs instead of on every `import vllm`",
+	},
+	{
+		file: "vllm/reasoning/abs_reasoning_parsers.py",
+		old: `from vllm.entrypoints.mcp.tool_server import ToolServer
+from vllm.logger import init_logger`,
+		new: `# Translocal: ToolServer is imported only under TYPE_CHECKING below.
+from vllm.logger import init_logger`,
+		why: "do not pull openai.types.responses and openai_harmony into EngineCore via a type-only ToolServer import",
+	},
+	{
+		file: "vllm/reasoning/abs_reasoning_parsers.py",
+		old: `if TYPE_CHECKING:
+    from vllm.config import ModelConfig`,
+		new: `if TYPE_CHECKING:
+    from vllm.config import ModelConfig
+    from vllm.entrypoints.mcp.tool_server import ToolServer`,
+		why: "keep ToolServer available for type checking",
+	},
+	{
+		file: "vllm/reasoning/abs_reasoning_parsers.py",
+		old: `    def prepare_structured_tag(
+        self,
+        original_tag: str | None,
+        tool_server: ToolServer | None,
+    ) -> str | None:`,
+		new: `    def prepare_structured_tag(
+        self,
+        original_tag: str | None,
+        tool_server: "ToolServer | None",
+    ) -> str | None:`,
+		why: "quote type-only ToolServer annotation",
+	},
+	{
+		file: "vllm/v1/structured_output/__init__.py",
+		old: `from vllm.logger import init_logger
+from vllm.parser.engine.adapters import ParserEngineReasoningAdapter
+from vllm.reasoning import ReasoningParserManager`,
+		new: `from vllm.logger import init_logger
+from vllm.reasoning import ReasoningParserManager`,
+		why: "defer importing vllm.parser / xgrammar / fastapi protocol models until a reasoning structured-output request runs",
+	},
+	{
+		file: "vllm/v1/structured_output/__init__.py",
+		old: `        # Engine-based parsers also report whether the end token is content.
+        if (
+            isinstance(reasoner, ParserEngineReasoningAdapter)
+            and reasoner.reasoning_end_token_ids
+        ):`,
+		new: `        # Engine-based parsers also report whether the end token is content.
+        from vllm.parser.engine.adapters import ParserEngineReasoningAdapter
+
+        if (
+            isinstance(reasoner, ParserEngineReasoningAdapter)
+            and reasoner.reasoning_end_token_ids
+        ):`,
+		why: "lazily import ParserEngineReasoningAdapter when a request actually uses a reasoning parser",
+	},
+	{
+		file: "vllm/config/model.py",
+		old: `        mm_config = self.get_multimodal_config()
+        try:
+            info = MULTIMODAL_REGISTRY.get_processing_info(self)`,
+		new: `        mm_config = self.get_multimodal_config()
+        if mm_config.language_model_only and not mm_config.enable_mm_embeds:
+            logger.info_once(
+                "All limits of multimodal modalities supported by the model "
+                "are set to 0, running in text-only mode."
+            )
+            return False
+        try:
+            info = MULTIMODAL_REGISTRY.get_processing_info(self)`,
+		why: "skip importing multimodal model modules in APIServer when --language-model-only is set",
 	},
 	{
 		file: "vllm/v1/engine/utils.py",
@@ -161,6 +401,158 @@ cached_tokenizer_from_config = _VideoTokenizer`,
 		why: "do not load the tokenizer in the engine for video pruning, which text translation never uses",
 	},
 	{
+		file: "vllm/model_executor/models/qwen3_5.py",
+		old: `        with self._mark_tower_model(vllm_config, {"image", "video"}):
+            self.visual = Qwen3_VisionTransformer(
+                config.vision_config,
+                norm_eps=getattr(config, "rms_norm_eps", 1e-6),
+                quant_config=quant_config,
+                input_norm=build_mm_input_norm(self.model_config),
+                prefix=maybe_prefix(prefix, "visual"),
+            )
+
+        with self._mark_language_model(vllm_config):
+            self.language_model = Qwen3_5ForCausalLM(`,
+		new: `        with self._mark_tower_model(vllm_config, {"image", "video"}):
+            if all(
+                multimodal_config.get_limit_per_prompt(m) == 0
+                for m in ("image", "video")
+            ):
+                self.visual = nn.Module()
+            else:
+                self.visual = Qwen3_VisionTransformer(
+                    config.vision_config,
+                    norm_eps=getattr(config, "rms_norm_eps", 1e-6),
+                    quant_config=quant_config,
+                    input_norm=build_mm_input_norm(self.model_config),
+                    prefix=maybe_prefix(prefix, "visual"),
+                )
+
+        with self._mark_language_model(vllm_config):
+            self.language_model = Qwen3_5ForCausalLM(`,
+		why: "skip constructing the 27-layer vision tower (and 25 FA error logs) in --language-model-only mode",
+	},
+	{
+		file: "vllm/model_executor/layers/fused_qk_norm_rope.py",
+		old: `from vllm.triton_utils import tl, triton`,
+		new: `from vllm.triton_utils import tl, triton
+from vllm.utils.torch_utils import direct_register_custom_op`,
+		why: "register fused_qk_rmsnorm_rope_gate as a custom op so torch.compile avoids 24x Triton wrap mutation-analysis failures",
+	},
+	{
+		file: "vllm/model_executor/layers/fused_qk_norm_rope.py",
+		old: `def fused_qk_rmsnorm_rope_gate(
+    q_gate: torch.Tensor,
+    k: torch.Tensor,
+    q_weight: torch.Tensor,
+    k_weight: torch.Tensor,
+    cos_sin_cache: torch.Tensor,
+    positions: torch.Tensor,
+    eps: float,
+    num_q_heads: int,
+    num_kv_heads: int,
+    head_dim: int,
+    rotary_dim: int,
+    mrope_section: list[int] | tuple[int, int, int] | None = None,
+    norm_beta: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:`,
+		new: `def _fused_qk_rmsnorm_rope_gate_impl(
+    q_gate: torch.Tensor,
+    k: torch.Tensor,
+    q_weight: torch.Tensor,
+    k_weight: torch.Tensor,
+    cos_sin_cache: torch.Tensor,
+    positions: torch.Tensor,
+    eps: float,
+    num_q_heads: int,
+    num_kv_heads: int,
+    head_dim: int,
+    rotary_dim: int,
+    mrope_section: list[int] | None = None,
+    norm_beta: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:`,
+		why: "rename kernel wrapper to serve as custom op implementation",
+	},
+	{
+		file: "vllm/model_executor/layers/fused_qk_norm_rope.py",
+		old: `        num_warps=num_warps,
+        num_stages=2,
+    )
+    return q_out, k_out, gate_out`,
+		new: `        num_warps=num_warps,
+        num_stages=2,
+    )
+    return q_out, k_out, gate_out
+
+
+def _fused_qk_rmsnorm_rope_gate_fake(
+    q_gate: torch.Tensor,
+    k: torch.Tensor,
+    q_weight: torch.Tensor,
+    k_weight: torch.Tensor,
+    cos_sin_cache: torch.Tensor,
+    positions: torch.Tensor,
+    eps: float,
+    num_q_heads: int,
+    num_kv_heads: int,
+    head_dim: int,
+    rotary_dim: int,
+    mrope_section: list[int] | None = None,
+    norm_beta: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    n_tokens = q_gate.shape[0]
+    q_out = torch.empty(
+        (n_tokens, num_q_heads * head_dim), dtype=q_gate.dtype, device=q_gate.device
+    )
+    k_out = torch.empty(
+        (n_tokens, num_kv_heads * head_dim), dtype=k.dtype, device=k.device
+    )
+    gate_out = torch.empty_like(q_out)
+    return q_out, k_out, gate_out
+
+
+direct_register_custom_op(
+    op_name="fused_qk_rmsnorm_rope_gate",
+    op_func=_fused_qk_rmsnorm_rope_gate_impl,
+    mutates_args=[],
+    fake_impl=_fused_qk_rmsnorm_rope_gate_fake,
+)
+
+
+def fused_qk_rmsnorm_rope_gate(
+    q_gate: torch.Tensor,
+    k: torch.Tensor,
+    q_weight: torch.Tensor,
+    k_weight: torch.Tensor,
+    cos_sin_cache: torch.Tensor,
+    positions: torch.Tensor,
+    eps: float,
+    num_q_heads: int,
+    num_kv_heads: int,
+    head_dim: int,
+    rotary_dim: int,
+    mrope_section: list[int] | tuple[int, int, int] | None = None,
+    norm_beta: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    mrope_list = list(mrope_section) if mrope_section is not None else None
+    return torch.ops.vllm.fused_qk_rmsnorm_rope_gate(
+        q_gate,
+        k,
+        q_weight,
+        k_weight,
+        cos_sin_cache,
+        positions,
+        eps,
+        num_q_heads,
+        num_kv_heads,
+        head_dim,
+        rotary_dim,
+        mrope_list,
+        norm_beta,
+    )`,
+		why: "dispatch fused_qk_rmsnorm_rope_gate through vllm:: custom op (saves ~6s on cold compile)",
+	},
+	{
 		file: "vllm/v1/structured_output/__init__.py",
 		old: `            self.tokenizer = cached_tokenizer_from_config(
                 model_config=self.vllm_config.model_config
@@ -198,8 +590,9 @@ cached_tokenizer_from_config = _VideoTokenizer`,
 		file: "vllm/compilation/decorators.py",
 		old:  `factors.append(_model_hash_key(self.forward))`,
 		new: `factors.extend((_model_hash_key(self.forward), torch.__version__,
-                            torch.version.cuda, envs.CUDA_VISIBLE_DEVICES))`,
-		why: "scope saved graphs to the selected GPU UUID and bundled torch/CUDA build when a portable folder moves",
+                            torch.version.cuda, envs.CUDA_VISIBLE_DEVICES,
+                            envs.VLLM_USE_MEGA_AOT_ARTIFACT))`,
+		why: "scope saved graphs to the selected GPU UUID, bundled torch/CUDA build, and mega-AOT mode",
 	},
 	{
 		file: "vllm/compilation/decorators.py",
@@ -215,6 +608,131 @@ cached_tokenizer_from_config = _VideoTokenizer`,
 		old:  `inductor_cache = os.path.join(cache_dir, "inductor_cache")`,
 		new:  `inductor_cache = os.path.join(cache_dir, "i")`,
 		why:  "leave room for PyTorch's two nested 52-character AOTAutograd keys",
+	},
+	{
+		file: "vllm/compilation/caching.py",
+		old:  `        if envs.VLLM_USE_MEGA_AOT_ARTIFACT:`,
+		new:  `        if envs.VLLM_USE_MEGA_AOT_ARTIFACT and standalone_compile_artifacts is not None:`,
+		why:  "fall back cleanly if an older non-mega AOT cache file is loaded",
+	},
+	{
+		file: "vllm/v1/worker/gpu_worker.py",
+		old: `            non_kv_cache_memory = (
+                self.total_consumed
+                + self.peak_activation_memory
+                + cuda_graph_memory_bytes
+            )`,
+		new: `            # peak_activation_memory already includes cudagraph_memory_estimate_applied;
+            # subtract it before adding measured cuda_graph_memory_bytes to avoid double-counting.
+            peak_activation_only = max(
+                0,
+                self.peak_activation_memory
+                - (
+                    self.cudagraph_memory_estimate
+                    if envs.VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS
+                    else 0
+                ),
+            )
+            non_kv_cache_memory = (
+                self.total_consumed
+                + peak_activation_only
+                + cuda_graph_memory_bytes
+            )`,
+		why: "prevent startup_plan from double-counting CUDA graph memory and shrinking KV cache",
+	},
+	{
+		file: "vllm/v1/worker/startup_plan.py",
+		old: `        "vllm_config": vllm_config.compute_hash(),
+        "device_name": current_platform.get_device_name(),`,
+		new: `        "vllm_config": vllm_config.compute_hash(),
+        "gpu_memory_utilization": vllm_config.cache_config.gpu_memory_utilization,
+        "enable_prefix_caching": vllm_config.cache_config.enable_prefix_caching,
+        "max_model_len": vllm_config.model_config.max_model_len,
+        "max_num_seqs": vllm_config.scheduler_config.max_num_seqs,
+        "max_num_batched_tokens": vllm_config.scheduler_config.max_num_batched_tokens,
+        "device_name": current_platform.get_device_name(),`,
+		why: "include VRAM budget and scheduler sizing knobs in startup plan fingerprint (CacheConfig.compute_hash ignores gpu_memory_utilization)",
+	},
+	{
+		file: "vllm/v1/worker/startup_plan.py",
+		old: `            "free_memory_baseline": int(worker.init_snapshot.free_memory),`,
+		new: `            "free_memory_baseline": min(
+                int(worker.init_snapshot.free_memory),
+                int(worker.requested_memory) + 256 * (1 << 20),
+            ),`,
+		why: "gate startup plan reuse on required budget + margin instead of total desktop free VRAM, which fluctuates under Windows DWM",
+	},
+	{
+		file: "vllm/v1/structured_output/backend_guidance.py",
+		old: `class GuidanceGrammar(StructuredOutputGrammar):
+    ll_matcher: llguidance.LLMatcher
+    ll_tokenizer: llguidance.LLTokenizer`,
+		new: `class GuidanceGrammar(StructuredOutputGrammar):
+    ll_matcher: "llguidance.LLMatcher"
+    ll_tokenizer: "llguidance.LLTokenizer"`,
+		why: "keep llguidance LazyLoader lazy at import time (upstream forgot quotes on dataclass annotations)",
+	},
+	{
+		file: "vllm/v1/structured_output/backend_guidance.py",
+		old: `def validate_guidance_grammar(
+    sampling_params: SamplingParams, tokenizer: llguidance.LLTokenizer | None = None
+) -> None:`,
+		new: `def validate_guidance_grammar(
+    sampling_params: SamplingParams, tokenizer: "llguidance.LLTokenizer | None" = None
+) -> None:`,
+		why: "keep llguidance LazyLoader lazy at function definition time",
+	},
+	{
+		file: "vllm/model_executor/models/qwen2_vl.py",
+		old: `from transformers.models.qwen2_vl import Qwen2VLImageProcessor, Qwen2VLProcessor
+from transformers.models.qwen2_vl.configuration_qwen2_vl import (
+    Qwen2VLConfig,
+    Qwen2VLVisionConfig,
+)
+from transformers.models.qwen2_vl.image_processing_qwen2_vl import smart_resize`,
+		new: `from transformers.models.qwen2_vl import Qwen2VLProcessor
+from transformers.models.qwen2_vl.configuration_qwen2_vl import (
+    Qwen2VLConfig,
+    Qwen2VLVisionConfig,
+)
+from transformers.models.qwen2_vl.image_processing_pil_qwen2_vl import (
+    Qwen2VLImageProcessorPil as Qwen2VLImageProcessor,
+    smart_resize,
+)`,
+		why: "use Transformers' PIL Qwen2-VL image helper so qwen2_vl/qwen3_5 do not require torchvision",
+	},
+	{
+		file: "vllm/model_executor/models/qwen3_vl.py",
+		old: `from transformers.models.qwen2_vl import Qwen2VLImageProcessor
+from transformers.models.qwen2_vl.image_processing_qwen2_vl import (
+    smart_resize as image_smart_resize,
+)`,
+		new: `from transformers.models.qwen2_vl.image_processing_pil_qwen2_vl import (
+    Qwen2VLImageProcessorPil as Qwen2VLImageProcessor,
+    smart_resize as image_smart_resize,
+)`,
+		why: "use Transformers' PIL Qwen2-VL image helper so qwen3_5 does not require torchvision (saves 22 MiB raw / 9.5 MiB ZIP)",
+	},
+	{
+		file: "vllm/model_executor/warmup/kernel_warmup.py",
+		old: `def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
+    from vllm.model_executor.warmup.minimax_m3_msa_warmup import (
+        minimax_m3_msa_warmup,
+    )`,
+		new: `def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
+    # Translocal: MiniMax-M3 warmup is imported lazily below only when loaded.`,
+		why: "do not unconditionally import MiniMax-M3 (and torchvision) during kernel warmup for other models",
+	},
+	{
+		file: "vllm/model_executor/warmup/kernel_warmup.py",
+		old: `    minimax_m3_msa_warmup(worker)`,
+		new: `    if "vllm.models.minimax_m3.nvidia.model" in sys.modules:
+        from vllm.model_executor.warmup.minimax_m3_msa_warmup import (
+            minimax_m3_msa_warmup,
+        )
+
+        minimax_m3_msa_warmup(worker)`,
+		why: "run MiniMax-M3 MSA warmup only when a MiniMax-M3 model is actually loaded",
 	},
 	{
 		file: "vllm/v1/attention/backends/flashinfer.py",
@@ -269,14 +787,19 @@ func applySourceFixes(root string, applied bool) error {
 
 // runtimeEnv is recorded in the manifest and applied to every vLLM start.
 var runtimeEnv = map[string]string{
-	// Only cuDNN's graph API and runtime-compiled engines are bundled (prune.go).
+	// cuDNN sub-libraries are pruned (prune.go); only the tiny frontend stays
+	// for torch_cuda.dll's static link.
 	"CUDNN_LIB_CONFIG": "GRAPH_JIT_ONLY",
 	// Prebuilt FlashInfer sampling kernels are not bundled; vLLM's own
 	// sampler is used instead of compiling FlashInfer on the user's machine.
 	"VLLM_USE_FLASHINFER_SAMPLER": "0",
-	// This runtime uses short AOT paths. Older runtimes keep the launcher's
-	// default of 0 because their nested paths can exceed MAX_PATH.
-	"VLLM_USE_AOT_COMPILE": "1",
+	// This runtime uses short AOT paths and mega standalone AOT artifacts for
+	// sub-second warm compilation loads.
+	"VLLM_USE_AOT_COMPILE":       "1",
+	"VLLM_USE_MEGA_AOT_ARTIFACT": "1",
+	// Reuse profiled KV-cache sizing on subsequent starts, skipping redundant
+	// memory profiling and double CUDA-graph capture.
+	"VLLM_ENABLE_STARTUP_PLAN": "1",
 	// Production kernels do not need compiler IR or source line tables.
 	"TRITON_STORE_BINARY_ONLY": "1",
 	"TRITON_DISABLE_LINE_INFO": "1",
@@ -499,6 +1022,9 @@ func installPlugin(root string) error {
 
 func prune(root string) error {
 	if err := stubLibraries(root); err != nil {
+		return err
+	}
+	if err := pruneFatbins(root); err != nil {
 		return err
 	}
 	removed := map[string]int64{}
