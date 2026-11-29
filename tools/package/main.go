@@ -36,9 +36,6 @@ const readme = `Translocal %s
 
 使用方法
 1. 把整个文件夹直接解压到最终位置，路径要短，例如 D:\Translocal（不要只复制 Translocal.exe）。
-   运行环境约有 1.7 万个小文件：用 7-Zip 或 Bandizip 解压比 Windows 自带的快得多；
-   解压后在同一个盘里剪切或重命名文件夹是瞬间完成的，换盘则要逐个复制，
-   这时用 robocopy D:\Translocal E:\Translocal /E /MT:32 比资源管理器快。
 2. 运行 Translocal.exe。首次运行如遇 Windows SmartScreen 提示，点击“更多信息 → 仍要运行”即可。
    在“模型”页下载一个模型。
 3. 在“服务”页启动服务。首次启动需要编译，可能要几十秒到几分钟；之后会快很多。
@@ -53,8 +50,7 @@ const readme = `Translocal %s
 - models\   下载的模型（首次下载后生成，可在设置中更改位置）
 - data\     设置、日志和编译缓存
 
-删除整个文件夹即可卸载。按 Shift+Delete 直接删除（不进回收站）会快很多，
-最快的是在命令提示符里运行 rmdir /s /q D:\Translocal。
+删除整个文件夹即可卸载。
 `
 
 func main() {
@@ -86,16 +82,25 @@ func build(runtimeDir, out, kernels string) error {
 		return err
 	}
 	defer os.RemoveAll(exeDir)
-	kernelDir := filepath.Join(exeDir, "triton-kernels")
+	kernelZip := ""
 	if kernels != "" {
 		if _, err := os.Stat(filepath.Join(runtimeDir, "Lib", "site-packages", "translocal_vllm", "triton_cache.py")); err != nil {
 			return fmt.Errorf("runtime lacks the bundled kernel loader: %w", err)
 		}
-		cmd := exec.Command(filepath.Join(runtimeDir, "python.exe"), "-I", "-c", stageKernels, kernels, kernelDir)
+		kernelZip = filepath.Join(exeDir, "triton-kernels.zip")
+		cmd := exec.Command(filepath.Join(runtimeDir, "python.exe"), "-I", "-c", stageKernels, kernels, kernelZip)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			return err
 		}
+	}
+	compactDir := filepath.Join(exeDir, "runtime")
+	log.Println("compacting runtime")
+	if err := compactRuntime(runtimeDir, compactDir, kernelZip); err != nil {
+		return err
+	}
+	if err := verifyCompactRuntime(runtimeDir, compactDir); err != nil {
+		return err
 	}
 	log.Println("building Translocal.exe")
 	cmd := exec.Command("go", "tool", "mygo", "build", "-skip-installer", "-o", exeDir)
@@ -130,11 +135,6 @@ func build(runtimeDir, out, kernels string) error {
 				return err
 			}
 			if d.IsDir() {
-				if kernels != "" && src == runtimeDir && p == filepath.Join(src, "triton-kernels") {
-					return filepath.SkipDir // replaced with the requested warm-up set below
-				}
-				// __pycache__ is kept: it holds bytecode for the modules the
-				// code bundle (translocal-code.bin) does not cover.
 				return nil
 			}
 			rel, _ := filepath.Rel(src, p)
@@ -146,13 +146,8 @@ func build(runtimeDir, out, kernels string) error {
 	if err := add(app, "."); err != nil {
 		return err
 	}
-	if err := add(runtimeDir, "runtime"); err != nil {
+	if err := add(compactDir, "runtime"); err != nil {
 		return err
-	}
-	if kernels != "" {
-		if err := add(kernelDir, "runtime/triton-kernels"); err != nil {
-			return err
-		}
 	}
 	// Translocal's own licence; the runtime's packages keep theirs in their
 	// .dist-info folders.

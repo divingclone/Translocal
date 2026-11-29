@@ -5,10 +5,17 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import zipfile
 
 source, staging = map(Path, sys.argv[1:])
+to_zip = staging.suffix.lower() == ".zip"
+zf = None
+if to_zip:
+    staging.parent.mkdir(parents=True, exist_ok=True)
+    zf = zipfile.ZipFile(staging, "w", compression=zipfile.ZIP_STORED)
+
 count = 0
-for group in source.glob("*/__grp__*.json"):
+for group in sorted(source.glob("*/__grp__*.json")):
     filename = group.name.removeprefix("__grp__")
     metadata = group.with_name(filename)
     binary = metadata.with_suffix(".cubin")
@@ -27,16 +34,24 @@ for group in source.glob("*/__grp__*.json"):
         if lib[0] != "libdevice" or Path(lib[1]).name != "libdevice.10.bc":
             sys.exit(f"unknown Triton external library in {metadata}")
         lib[1] = "Lib/site-packages/triton/backends/nvidia/lib/libdevice.10.bc"
-    dest = staging / key
-    dest.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(binary, dest / binary.name)
-    (dest / filename).write_text(json.dumps(info, separators=(",", ":")), encoding="utf8")
+    meta_bytes = json.dumps(info, separators=(",", ":")).encode("utf8")
+    if zf is not None:
+        zf.writestr(f"{key}/{binary.name}", binary.read_bytes())
+        zf.writestr(f"{key}/{filename}", meta_bytes)
+    else:
+        dest = staging / key
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(binary, dest / binary.name)
+        (dest / filename).write_bytes(meta_bytes)
     count += 1
 
 if not count:
+    if zf is not None:
+        zf.close()
     sys.exit(f"no completed CUDA kernels in {source}")
+
 tuned = 0
-for entry in source.glob("*/*.autotune.json"):
+for entry in sorted(source.glob("*/*.autotune.json")):
     record = json.loads(entry.read_text(encoding="utf8"))
     profile = record.get("translocal_profile")
     if profile is None:
@@ -45,8 +60,14 @@ for entry in source.glob("*/*.autotune.json"):
             or not re.fullmatch(r"[A-Z2-7]{52}", entry.parent.name)
             or not record.get("configs_timings")):
         sys.exit(f"invalid Triton tuning record: {entry}")
-    dest = staging / "tuning" / profile[:24] / entry.parent.name
-    dest.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(entry, dest / entry.name)
+    if zf is not None:
+        zf.writestr(f"tuning/{profile[:24]}/{entry.parent.name}/{entry.name}", entry.read_bytes())
+    else:
+        dest = staging / "tuning" / profile[:24] / entry.parent.name
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(entry, dest / entry.name)
     tuned += 1
+
+if zf is not None:
+    zf.close()
 print(f"bundling {count} CUDA kernels and {tuned} device-specific tuning results")

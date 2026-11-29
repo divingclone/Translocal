@@ -3139,6 +3139,154 @@ import torch.nn as nn
                 )`,
 		why: "propagate --language-model-only to draft_model_config so MTP does not load HF image processors, modeling_utils, or Qwen3_5MTP in APIServer (~1.2 s)",
 	},
+	{
+		file: "vllm/compilation/caching.py",
+		old: `        # Skip files that don't exist (e.g., <string>, <frozen modules>, etc.)
+        if not os.path.isfile(filepath):
+            file_contents[filepath] = ""
+        else:
+            with open(filepath, encoding="utf-8") as f:
+                file_contents[filepath] = f.read()`,
+		new: `        # Skip files that don't exist (e.g., <string>, <frozen modules>, etc.)
+        if not os.path.isfile(filepath):
+            from translocal_vllm.code_bundle import read_text as _read_bundled_text
+
+            bundled = _read_bundled_text(filepath)
+            file_contents[filepath] = bundled if bundled is not None else ""
+        else:
+            with open(filepath, encoding="utf-8") as f:
+                file_contents[filepath] = f.read()`,
+		why: "read archived source files from translocal-site.zip when verifying Mega AOT compilation cache checksums",
+	},
+	{
+		file: "vllm/model_executor/models/registry.py",
+		old: `        hasher = safe_hash(b"", usedforsecurity=False)
+        for path in module_paths:
+            hasher.update(path.relative_to(root_path).as_posix().encode("utf-8"))
+            hasher.update(b"\0")
+            hasher.update(path.read_bytes())
+            hasher.update(b"\0")
+        return hasher.hexdigest()`,
+		new: `        hasher = safe_hash(b"", usedforsecurity=False)
+        for path in module_paths:
+            hasher.update(path.relative_to(root_path).as_posix().encode("utf-8"))
+            hasher.update(b"\0")
+            if path.is_file():
+                raw = path.read_bytes()
+            else:
+                from translocal_vllm.code_bundle import read_bytes as _read_bundled_bytes
+
+                raw = _read_bundled_bytes(path)
+                if raw is None:
+                    raise FileNotFoundError(path)
+            hasher.update(raw)
+            hasher.update(b"\0")
+        return hasher.hexdigest()`,
+		why: "hash archived model sources from translocal-site.zip so bundled runtime/modelinfos caches stay warm",
+	},
+	{
+		file: "transformers/utils/import_utils.py",
+		old: `    if os.path.isfile(module_path):
+        module_path = os.path.dirname(module_path)
+
+    adjacent_modules = []
+
+    with os.scandir(module_path) as entries:
+        for entry in entries:
+            if entry.name == "__pycache__":
+                continue
+            if entry.is_dir():
+                import_structure[entry.name] = create_import_structure_from_path(entry.path)
+            elif not entry.name.startswith(("convert_", "modular_")):
+                adjacent_modules.append(entry.name)
+
+    # We're only taking a look at files different from __init__.py
+    # We could theoretically require things directly from the __init__.py
+    # files, but this is not supported at this time.
+    if "__init__.py" in adjacent_modules:
+        adjacent_modules.remove("__init__.py")
+
+    module_requirements = {}
+    for module_name in adjacent_modules:
+        # Only modules ending in ` + "`" + `.py` + "`" + ` are accepted here.
+        if not module_name.endswith(".py"):
+            continue
+
+        with open(os.path.join(module_path, module_name), encoding="utf-8") as f:
+            file_content = f.read()`,
+		new: `    if os.path.isfile(module_path) or str(module_path).endswith(".py"):
+        module_path = os.path.dirname(module_path)
+
+    adjacent_modules = []
+
+    from translocal_vllm.code_bundle import list_dir as _bundled_list_dir, read_text as _bundled_read_text
+
+    for entry_name, entry_is_dir, entry_path in _bundled_list_dir(module_path):
+        if entry_name == "__pycache__":
+            continue
+        if entry_is_dir:
+            import_structure[entry_name] = create_import_structure_from_path(entry_path)
+        elif not entry_name.startswith(("convert_", "modular_")):
+            adjacent_modules.append(entry_name)
+
+    # We're only taking a look at files different from __init__.py
+    # We could theoretically require things directly from the __init__.py
+    # files, but this is not supported at this time.
+    if "__init__.py" in adjacent_modules:
+        adjacent_modules.remove("__init__.py")
+
+    module_requirements = {}
+    for module_name in adjacent_modules:
+        # Only modules ending in ` + "`" + `.py` + "`" + ` are accepted here.
+        if not module_name.endswith(".py"):
+            continue
+
+        file_content = _bundled_read_text(os.path.join(module_path, module_name), encoding="utf-8")
+        if file_content is None:
+            raise FileNotFoundError(os.path.join(module_path, module_name))`,
+		why: "allow Transformers create_import_structure_from_path to scan subpackages archived in translocal-site.zip",
+	},
+	{
+		file: "vllm/model_executor/models/registry.py",
+		old: `        if model_path is not None and model_path.exists():
+            module_hash = self._get_modelinfo_module_hash(model_path)`,
+		new: `        from translocal_vllm.code_bundle import exists as _bundled_exists
+
+        if model_path is not None and (model_path.exists() or _bundled_exists(model_path)):
+            module_hash = self._get_modelinfo_module_hash(model_path)`,
+		why: "allow modelinfo lookup when the model module lives inside translocal-site.zip",
+	},
+	{
+		file: "vllm/ir/util.py",
+		old: `        elif isinstance(src, Path):
+            src_str = src.read_text()`,
+		new: `        elif isinstance(src, Path):
+            from translocal_vllm.code_bundle import read_text as _read_bundled_text
+
+            bundled = _read_bundled_text(src)
+            src_str = bundled if bundled is not None else src.read_text()`,
+		why: "read archived source files from translocal-site.zip when computing vLLM IR op UUIDs",
+	},
+	{
+		file: "torch/_dynamo/utils.py",
+		old: `def import_submodule(mod: types.ModuleType) -> None:
+    """
+    Ensure all the files in a given submodule are imported
+    """
+    for filename in sorted(os.listdir(os.path.dirname(cast(str, mod.__file__)))):
+        if filename.endswith(".py") and filename[0] != "_":
+            importlib.import_module(f"{mod.__name__}.{filename[:-3]}")`,
+		new: `def import_submodule(mod: types.ModuleType) -> None:
+    """
+    Ensure all the files in a given submodule are imported
+    """
+    from translocal_vllm.code_bundle import list_dir as _bundled_list_dir
+
+    for filename, _, _ in _bundled_list_dir(os.path.dirname(cast(str, mod.__file__))):
+        if filename.endswith(".py") and filename[0] != "_":
+            importlib.import_module(f"{mod.__name__}.{filename[:-3]}")`,
+		why: "discover torch._dynamo submodules (such as backends) when archived in translocal-site.zip",
+	},
 }
 
 // applySourceFixes corrects files of a fresh install. With applied set, as

@@ -73,7 +73,7 @@ var testedPackages = []string{"numpy", "sympy", "networkx", "mpmath", "PIL", "se
 // pythonExtras are parts of the standard library for GUIs, venv, CLI wrappers
 // and bundled pip, plus ffmpeg placed by video packages.
 var pythonExtras = []string{"tcl", "Lib/tkinter", "Lib/idlelib", "Lib/turtledemo", "Lib/ensurepip",
-	"Lib/test", "Lib/venv", "Scripts", "DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "external"}
+	"Lib/test", "Lib/venv", "Lib/lib2to3", "Scripts", "DLLs/_tkinter.pyd", "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "external"}
 
 // optionalBinaries are libraries inference never loads, relative to
 // site-packages. prune refuses to remove a library another remaining one imports.
@@ -117,9 +117,17 @@ var unusedTrees = []string{
 	"vllm/third_party/deep_gemm",
 	"vllm/benchmarks",
 	"vllm/entrypoints/serve/instrumentator/static",
+	"vllm/model_executor/layers/fused_moe/configs",
+	"vllm/model_executor/layers/quantization/utils/configs",
+	"vllm/kernels/helion/configs",
 	"openai/resources",
 	"triton/backends/amd/include",
 	"triton/backends/amd/lib",
+	"tvm_ffi/include",
+	"tvm_ffi/src",
+	"tvm_ffi/cmake",
+	"tvm_ffi/cython",
+	"pkg_resources/tests",
 	"include", // leftover cudnn_frontend C++ headers under site-packages
 	"samples",
 	"pycountry/locales",
@@ -139,8 +147,8 @@ var compilerTrees = []string{"nvidia/cu13/bin", "nvidia/cu13/nvvm",
 var buildTrees = []string{"torch/include", "torch/share"}
 
 // installRecords are .dist-info files only installers read. METADATA,
-// entry_points.txt, RECORD and licences stay.
-var installRecords = []string{"INSTALLER", "REQUESTED", "WHEEL", "direct_url.json"}
+// entry_points.txt and licences stay.
+var installRecords = []string{"INSTALLER", "REQUESTED", "WHEEL", "RECORD", "direct_url.json"}
 
 // exclude reports whether a runtime-relative path (slash-separated) is
 // pruned, and why.
@@ -192,12 +200,17 @@ func exclude(rel string) (reason string, drop bool) {
 		}
 	}
 	// Import libraries for linking C++ extensions; nothing is linked at run time.
-	if strings.HasPrefix(rest, "torch/lib/") && (path.Ext(rest) == ".lib" || path.Ext(rest) == ".exp") {
+	if (strings.HasPrefix(rest, "torch/lib/") || strings.HasPrefix(rest, "numpy/")) && (path.Ext(rest) == ".lib" || path.Ext(rest) == ".exp") {
 		return "link-libraries", true
 	}
-	// Type-checking stubs are never imported at run time.
-	if path.Ext(rest) == ".pyi" {
+	// Type-checking stubs and markers are never imported at run time.
+	if path.Ext(rest) == ".pyi" || path.Base(rest) == "py.typed" {
 		return "type-stubs", true
+	}
+	// Cython sources are build-time only.
+	switch path.Ext(rest) {
+	case ".pxd", ".pyx", ".pxi":
+		return "build-files", true
 	}
 	if path.Base(rest) == "__pycache__" || strings.Contains(rest, "/__pycache__/") {
 		return "bytecode-cache", true // rebuilt on first import, inside the app folder

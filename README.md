@@ -37,7 +37,6 @@
 
 1. 前往 [GitHub Releases](https://github.com/divingclone/Translocal/releases) 下载最新的 `Translocal-x.y.z-windows-x64.zip`。
 2. **解压到较短的路径**（例如 `D:\Translocal`），不要只单独复制 `Translocal.exe`。
-   > 压缩包内包含约 1.7 万个运行环境小文件，强烈建议使用 **7-Zip** 或 **Bandizip** 解压，速度比 Windows 自带解压快得多。
 3. 双击运行 `Translocal.exe`。
    > 由于个人开源项目未购买商业代码签名，首次打开可能触发 Windows SmartScreen 提示，点击 **“更多信息 → 仍要运行”** 即可。
 4. 在 **“模型”** 页点击下载任意模型（默认自动在 Hugging Face 与 HF-Mirror 国内镜像之间选择）。
@@ -152,7 +151,7 @@ PyTorch / Triton 编译缓存的嵌套目录较深，受 Windows 260 字符路�
 
 **Q：如何升级或卸载？**
 - **升级**：软件每次启动会自动检查新版本，也可在 **“设置 → 关于”** 手动点击“检查更新”。下载新版 ZIP 解压覆盖（保留 `models\` 和 `data\` 目录即可保留已下载模型与配置）。
-- **卸载**：退出托盘程序后直接删除整个 `Translocal` 文件夹即可。由于 `runtime\` 内小文件较多，建议按 `Shift + Delete` 跳过回收站删除，或在命令行执行 `rmdir /s /q D:\Translocal`。
+- **卸载**：退出托盘程序后直接删除整个 `Translocal` 文件夹即可。
 
 ## 从源码构建与技术文档
 

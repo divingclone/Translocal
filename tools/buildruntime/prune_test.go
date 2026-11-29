@@ -65,10 +65,15 @@ func TestExclude(t *testing.T) {
 		"Lib/site-packages/pipdeptree/__init__.py":                       false,
 		"Lib/site-packages/torch-2.11.0.dist-info/WHEEL":                 true,
 		"Lib/site-packages/torch-2.11.0.dist-info/INSTALLER":             true,
-		"Lib/site-packages/torch-2.11.0.dist-info/RECORD":                false,
+		"Lib/site-packages/torch-2.11.0.dist-info/RECORD":                true,
 		"Lib/site-packages/torch-2.11.0.dist-info/METADATA":              false,
 		"Lib/site-packages/vllm-0.32.0.dist-info/entry_points.txt":       false,
 		"Lib/site-packages/vllm/WHEEL":                                   false,
+		"Lib/site-packages/vllm/py.typed":                                true,
+		"Lib/site-packages/vllm/model_executor/layers/fused_moe/configs/x.json": true,
+		"Lib/site-packages/tvm_ffi/include/tvm/ffi/c_api.h":              true,
+		"Lib/site-packages/winloop/loop.pyx":                             true,
+		"Lib/lib2to3/__init__.py":                                        true,
 		"Lib/site-packages/watchfiles/__init__.py":                       false, // imported unconditionally by vLLM SSL helper
 		"Lib/site-packages/xgrammar/__init__.py":                         false, // structured output backend
 		"Lib/site-packages/tvm_ffi/__init__.py":                          false,
