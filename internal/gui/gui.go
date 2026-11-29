@@ -47,6 +47,9 @@ type GUI struct {
 	// toast is shown on the next frame.
 	toast string
 
+	// version is the running app version (from MyGo or mygo.json).
+	version string
+
 	// login is starting at login, offered once main enables it.
 	login *loginItem
 }
@@ -54,6 +57,17 @@ type GUI struct {
 type loginItem struct {
 	on  bool
 	set func(bool) error
+}
+
+// SetVersion sets the running application version shown in About and used for
+// manual update checks.
+func (g *GUI) SetVersion(v string) { g.version = strings.TrimSpace(v) }
+
+func (g *GUI) currentVersion() string {
+	if g.version != "" {
+		return g.version
+	}
+	return strings.TrimSpace(mygo.App.Version())
 }
 
 // EnableOpenAtLogin offers starting Translocal at login. The system is asked
@@ -124,6 +138,22 @@ func (g *GUI) View(c *ui.Context) {
 	if err := g.app.TakeLoadError(); err != nil {
 		c.AddToast(ui.Toast{Title: "设置未能读取", Description: err.Error(), Type: "error", Timeout: -1})
 	}
+	if u, ok := g.app.TakeUpdateNotice(); ok {
+		url := u.URL
+		desc := "点击前往 GitHub 下载最新版本。"
+		if cur := strings.TrimPrefix(g.currentVersion(), "v"); cur != "" {
+			desc = fmt.Sprintf("当前版本 v%s，点击前往 GitHub 下载最新版本。", cur)
+		}
+		c.AddToast(ui.Toast{
+			ID:          "update",
+			Title:       "发现新版本 v" + u.Version,
+			Description: desc,
+			Type:        "info",
+			Timeout:     -1,
+			Action:      "前往下载",
+			OnAction:    func() { _ = mygo.Shell.OpenExternal(url) },
+		})
+	}
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 		g.sidebar(c)
 		ui.Column(c).Grow(1).Basis(0).Padding(20, 24).Gap(16).Children(func() {
@@ -155,6 +185,12 @@ func (g *GUI) sidebar(c *ui.Context) {
 				ui.SidebarItem(c, pageSettings, iconSettings, "设置")
 			})
 		}).Grow(1).Label("页面")
+		if u := g.app.UpdateStatus(); u.Available {
+			ui.Row(c).Gap(8).Padding(0, 16).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(8, 8).Radius(4).Background(t.Accent)
+				ui.Link(c, "新版本 v"+u.Latest.Version, u.Latest.URL).FontSize(12)
+			})
+		}
 		st := g.app.Service()
 		ui.Row(c).Gap(8).Padding(0, 16).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(8, 8).Radius(4).Background(stateColor(t, st.State))

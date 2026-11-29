@@ -38,10 +38,15 @@ type App struct {
 	gpuErr     error
 	runtime    engine.Runtime
 	runtimeErr error
-	downloads  map[string]*downloadJob // by model ID
-	startErr   error                   // why the last start was refused, until the next start
-	limits     map[string]limit        // what fits the VRAM budget, by configuration (see retryWithinBudget)
-	quit       chan struct{}
+	downloads         map[string]*downloadJob // by model ID
+	startErr          error                   // why the last start was refused, until the next start
+	limits            map[string]limit        // what fits the VRAM budget, by configuration (see retryWithinBudget)
+	update            UpdateStatus
+	updateNotice      bool   // show the update toast once
+	updateNotified    bool   // whether a notice was already queued
+	updateNotifiedTag string // last tag queued for notification
+	updateAPIURL      string // override for tests; empty uses latestReleaseAPI
+	quit              chan struct{}
 }
 
 type downloadJob struct {

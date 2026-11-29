@@ -156,3 +156,16 @@ func TestVRAMHint(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsAboutLinksAndUpdateButton(t *testing.T) {
+	g, tt := newTestGUI(t)
+	g.SetVersion("0.1.0")
+	g.page = pageSettings
+	tt.Frame()
+	// Scroll isn't needed for HasText checks on rendered children; verify About card elements.
+	for _, want := range []string{"Translocal v0.1.0", "检查更新", "GitHub 仓库", "发布版本", "问题反馈"} {
+		if !tt.HasText(want) {
+			t.Errorf("settings page lacks %q; texts %q", want, tt.Texts())
+		}
+	}
+}

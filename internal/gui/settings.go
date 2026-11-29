@@ -3,10 +3,12 @@ package gui
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"translocal/internal/app"
 	"translocal/internal/config"
 	"translocal/internal/engine"
 	"translocal/internal/gpu"
@@ -197,14 +199,46 @@ func (g *GUI) performanceSettings(c *ui.Context, s config.Settings) {
 
 func (g *GUI) about(c *ui.Context) {
 	t := c.Theme()
+	ver := strings.TrimPrefix(g.currentVersion(), "v")
+	verLabel := "Translocal"
+	if ver != "" {
+		verLabel += " v" + ver
+	}
+	u := g.app.UpdateStatus()
 	ui.Form(c, func() {
-		ui.Field(c, "版本", func() { ui.Text(c, "Translocal "+mygo.App.Version()) })
+		ui.Field(c, "版本", func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, verLabel)
+				btnLabel := "检查更新"
+				if u.Checking {
+					btnLabel = "检查中…"
+				}
+				if ui.Button(c, btnLabel).Disabled(u.Checking).Clicked() {
+					g.app.CheckUpdate(g.currentVersion(), true)
+				}
+				switch {
+				case u.Available:
+					ui.Link(c, "发现新版本 v"+u.Latest.Version+"（前往下载）", u.Latest.URL)
+				case u.Error != "":
+					ui.Text(c, u.Error).FontSize(12).TextColor(t.Danger)
+				case u.Checked && !u.Checking:
+					ui.Text(c, "已是最新版本").FontSize(12).TextColor(t.TextMuted)
+				}
+			})
+		})
 		ui.Field(c, "运行环境", func() {
 			if rt, err := g.app.Runtime(); err != nil {
 				ui.Text(c, err.Error()).TextColor(t.Danger)
 			} else {
 				ui.Text(c, fmt.Sprintf("vLLM %s · PyTorch %s · Python %s", rt.VLLM, rt.Torch, rt.Python))
 			}
+		})
+		ui.Field(c, "项目主页", func() {
+			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+				ui.Link(c, "GitHub 仓库", app.RepoURL)
+				ui.Link(c, "发布版本", app.ReleasesURL)
+				ui.Link(c, "问题反馈", app.IssuesURL)
+			})
 		})
 		ui.Field(c, "数据文件夹", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {

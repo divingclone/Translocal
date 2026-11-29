@@ -31,16 +31,18 @@ var stageKernels string
 const readme = `Translocal %s
 ==============
 
-在本机 NVIDIA 显卡上运行翻译模型，提供翻译窗口和 OpenAI 兼容 API。
+在本机 NVIDIA 显卡上运行翻译模型，提供高吞吐 OpenAI 兼容 API 和内置翻译窗口。
+项目主页与使用文档：https://github.com/divingclone/Translocal
 
 使用方法
 1. 把整个文件夹直接解压到最终位置，路径要短，例如 D:\Translocal（不要只复制 Translocal.exe）。
-   运行环境有几万个小文件：用 7-Zip 或 Bandizip 解压比 Windows 自带的快得多；
+   运行环境约有 1.7 万个小文件：用 7-Zip 或 Bandizip 解压比 Windows 自带的快得多；
    解压后在同一个盘里剪切或重命名文件夹是瞬间完成的，换盘则要逐个复制，
    这时用 robocopy D:\Translocal E:\Translocal /E /MT:32 比资源管理器快。
-2. 运行 Translocal.exe，在“模型”页下载一个模型。
-3. 在“服务”页启动服务。首次启动需要编译，可能要几分钟；之后会快很多。
-4. 在“翻译”页翻译文本，或让其他程序调用 http://127.0.0.1:18080/v1（模型名 translocal）。
+2. 运行 Translocal.exe。首次运行如遇 Windows SmartScreen 提示，点击“更多信息 → 仍要运行”即可。
+   在“模型”页下载一个模型。
+3. 在“服务”页启动服务。首次启动需要编译，可能要几十秒到几分钟；之后会快很多。
+4. 在“翻译”页翻译文本，或让沉浸式翻译等程序调用 http://127.0.0.1:18080/v1（模型名 translocal）。
 
 系统要求
 - Windows 10/11 64 位

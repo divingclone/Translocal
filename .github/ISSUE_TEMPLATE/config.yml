@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 下载最新版本（Releases）
+    url: https://github.com/divingclone/Translocal/releases
+    about: 查看更新日志并下载最新的 Windows 便携版

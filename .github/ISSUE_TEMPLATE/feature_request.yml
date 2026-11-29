@@ -1,0 +1,28 @@
+name: 功能建议（Feature Request）
+description: 提出新功能、新模型支持或使用体验改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 建议内容
+      description: 你希望增加什么功能或支持什么模型？
+    validations:
+      required: true
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 这个功能能解决你在什么场景下的痛点？
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 如涉及新模型，请附上 Hugging Face 或 GitHub 仓库链接。
+    validations:
+      required: false

@@ -3,7 +3,10 @@
 package main
 
 import (
+	_ "embed"
+	"encoding/json"
 	"log"
+	"strings"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -14,6 +17,20 @@ import (
 	"translocal/internal/engine"
 	"translocal/internal/gui"
 )
+
+//go:embed mygo.json
+var appManifest []byte
+
+func appVersion() string {
+	if v := strings.TrimSpace(mygo.App.Version()); v != "" {
+		return v
+	}
+	var m struct{ Version string }
+	if json.Unmarshal(appManifest, &m) == nil {
+		return strings.TrimSpace(m.Version)
+	}
+	return ""
+}
 
 func main() {
 	paths, err := config.Locate()
@@ -43,6 +60,9 @@ func main() {
 		})
 		win.SetIcon(gui.Icon(256))
 		g.Attach(win)
+		ver := appVersion()
+		g.SetVersion(ver)
+		core.CheckUpdate(ver, false)
 		g.EnableOpenAtLogin(mygo.App.OpenAtLogin(), mygo.App.SetOpenAtLogin)
 		tray = newTray(g, core)
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })

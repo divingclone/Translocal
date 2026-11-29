@@ -1,0 +1,84 @@
+name: 问题反馈（Bug Report）
+description: 反馈程序崩溃、启动失败、下载异常或翻译错误等问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！本地 GPU 推理与硬件、驱动和路径环境密切相关，请尽量填全以下信息以便快速定位问题。
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述你遇到了什么问题，以及预期行为。
+      placeholder: 例如：点击“启动”后停在“加载模型”约 30 秒，随后提示显存不足……
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 解压到 D:\Translocal
+        2. 下载 Hy-MT3 1.8B
+        3. 在“服务”页点击“启动”
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Translocal 版本
+      description: 可在“设置 → 关于”查看
+      placeholder: 例如：v0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: 显卡型号与显存
+      description: 可在“服务”页的“显存”卡片查看
+      placeholder: 例如：NVIDIA GeForce RTX 4060 8 GB
+    validations:
+      required: true
+
+  - type: input
+    id: driver
+    attributes:
+      label: NVIDIA 驱动版本 & Windows 版本
+      placeholder: 例如：驱动 581.xx / Windows 11 24H2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: 使用的模型
+      options:
+        - Hy-MT3 1.8B
+        - Hy-MT2 1.8B
+        - Index-Translate 2B
+        - 未下载 / 与特定模型无关
+    validations:
+      required: true
+
+  - type: input
+    id: install_path
+    attributes:
+      label: 软件解压路径与显存设置
+      placeholder: 例如：D:\Translocal，显存上限：自动
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 服务日志 / 错误信息
+      description: 请在“服务”页展开“服务日志”并点击“复制日志”粘贴到下方；若无法打开界面，可在“设置”中开启“保存服务日志”后附上 data\logs\vllm.log。
+      render: text
+    validations:
+      required: false
